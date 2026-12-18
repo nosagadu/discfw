@@ -18,16 +18,15 @@
 
 #define COLS 3
 #define CELL_W 116
-#define IMG_PX 100
+#define IMG_PX 104
 #define POOL_ROWS 4
 #define TAIL_PAD 96
 
 struct vg;
 
 struct cell {
-	lv_obj_t *obj, *img, *text, *sub;
+	lv_obj_t *obj, *img;
 	int idx, cw;
-	uint32_t text_hash;
 	const lv_image_dsc_t *dsc;
 	bool owned;
 	struct vg *vg;
@@ -58,19 +57,6 @@ static int half_width_at(int screen_y)
 	return (int)sqrtf((float)(SCR_R * SCR_R - dy * dy));
 }
 
-static uint32_t hash2(const char *a, const char *b)
-{
-	uint32_t h = 2166136261u;
-	const char *s;
-
-	for (s = a; *s; s++)
-		h = (h ^ (uint8_t)*s) * 16777619u;
-	h ^= 0x9e3779b9u;
-	for (s = b; *s; s++)
-		h = (h ^ (uint8_t)*s) * 16777619u;
-	return h;
-}
-
 static void cell_release(struct cell *cell)
 {
 	if (cell->owned && cell->dsc)
@@ -95,28 +81,14 @@ static void cell_hold(lv_event_t *e)
 		cell->vg->ops->hold(cell->vg->ctx, cell->idx);
 }
 
-static lv_obj_t *mk_label(lv_obj_t *parent, const lv_font_t *f)
-{
-	lv_obj_t *l = lv_label_create(parent);
-
-	lv_obj_set_style_text_font(l, f, 0);
-	lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
-	lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
-	lv_label_set_text(l, "");
-	lv_obj_set_width(l, LV_PCT(96));
-	lv_obj_set_clickable(l, false);
-	return l;
-}
-
+/* Cover-only cells: no text, rows packed tight (pitch = IMG_PX + 6). */
 static void build_cell(struct vg *vg, struct cell *cell)
 {
-	int lh = lv_font_get_line_height(app.font.s);
-
 	cell->vg = vg;
 	cell->idx = -1;
 	cell->obj = lv_obj_create(vg->scroller);
 	lv_obj_remove_style_all(cell->obj);
-	lv_obj_set_height(cell->obj, vg->pitch - 8);
+	lv_obj_set_height(cell->obj, vg->pitch - 6);
 	lv_obj_set_style_radius(cell->obj, 12, 0);
 	lv_obj_set_style_bg_color(cell->obj, app.accent, LV_STATE_PRESSED);
 	lv_obj_set_style_bg_opa(cell->obj, LV_OPA_40, LV_STATE_PRESSED);
@@ -125,14 +97,9 @@ static void build_cell(struct vg *vg, struct cell *cell)
 	lv_obj_add_event_cb(cell->obj, cell_hold, LV_EVENT_LONG_PRESSED, cell);
 	cell->img = lv_image_create(cell->obj);
 	lv_obj_set_clickable(cell->img, false);
-	lv_obj_align(cell->img, LV_ALIGN_TOP_MID, 0, 4);
-	cell->text = mk_label(cell->obj, app.font.s);
-	lv_obj_set_height(cell->text, lh);
-	lv_obj_align(cell->text, LV_ALIGN_BOTTOM_MID, 0, -(lh + 4));
-	cell->sub = mk_label(cell->obj, app.font.s);
-	lv_obj_set_height(cell->sub, lh);
-	lv_obj_set_style_text_color(cell->sub, lv_color_hex(0x8a8a8a), 0);
-	lv_obj_align(cell->sub, LV_ALIGN_BOTTOM_MID, 0, -4);
+	lv_obj_set_style_radius(cell->img, 8, 0);
+	lv_obj_set_style_clip_corner(cell->img, true, 0);
+	lv_obj_align(cell->img, LV_ALIGN_CENTER, 0, 0);
 	lv_obj_set_hidden(cell->obj, true);
 }
 
@@ -141,17 +108,10 @@ static void fill(struct vg *vg, struct cell *cell, int idx, int cw)
 	struct vcell d = { 0 };
 	const lv_image_dsc_t *got;
 	bool miss;
-	uint32_t h;
 	int tw, sw;
 
 	vg->ops->cell(vg->ctx, idx, &d);
 	lv_obj_set_style_bg_color(cell->obj, app.accent, LV_STATE_PRESSED);
-	h = hash2(d.text, d.sub);
-	if (h != cell->text_hash) {
-		cell->text_hash = h;
-		lv_label_set_text(cell->text, d.text);
-		lv_label_set_text(cell->sub, d.sub);
-	}
 	got = thumb_get(d.album, d.artist, &miss);
 	if (!got) {
 		thumbs_request(d.album, d.artist);
@@ -165,7 +125,7 @@ static void fill(struct vg *vg, struct cell *cell, int idx, int cw)
 	} else if (cell->owned) {
 		thumb_release(got); /* same cover: drop the extra pin from thumb_get() */
 	}
-	tw = cw - 16;
+	tw = cw - 8;
 	if (tw > IMG_PX)
 		tw = IMG_PX;
 	if (tw < 48)
@@ -268,11 +228,10 @@ static void on_delete(lv_event_t *e)
 lv_obj_t *vgrid_create(lv_obj_t *parent, const struct vgrid_ops *ops, void *ctx)
 {
 	struct vg *vg = calloc(1, sizeof(*vg));
-	int lh = lv_font_get_line_height(app.font.s);
 
 	vg->ops = ops;
 	vg->ctx = ctx;
-	vg->pitch = IMG_PX + 4 + lh + 2 + lh + 12;
+	vg->pitch = IMG_PX + 6;
 	vg->last_prefetch = -1;
 	vg->next = grids;
 	grids = vg;

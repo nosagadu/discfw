@@ -152,27 +152,24 @@ def test_albums_view_lists_album_artist_pairs(ui, mpd):
 def test_albums_wall_opens_the_tapped_album(ui, mpd):
     library(ui, "Albums")
     assert view(ui) == ("Albums", 2)
-    want = {name for name, _artist in albums(mpd)}
-
-    def find_cell():
-        # Grid cells are not dbg targets (like vlist rows), so find a
-        # visible cell label in the tree dump and tap its centre.
-        for line in ui.dump():
-            if " invisible" in line.split(" text=")[0] or " text=" not in line:
-                continue
-            m = re.match(r"\s*label (\d+),(\d+) (\d+)x(\d+) text=(.+)", line)
-            if m and m.group(5) in want:
-                return (
-                    int(m.group(1)) + int(m.group(3)) // 2,
-                    int(m.group(2)) + int(m.group(4)) // 2,
-                    m.group(5),
-                )
-        return None
-
-    x, y, name = until(find_cell, "an album cell on the wall")
-    ui.tap(x, y)
-    assert view(ui) == (name, 3)
+    names = sorted({name for name, _artist in albums(mpd)}, key=str.casefold)
+    # Cover-only cells are not dbg targets (like vlist rows); the centre
+    # cell of the first row is album index 1 in name order.
+    ui.tap(180, 117)
+    assert view(ui) == (names[1], 3)
     assert texts(ui), "track list behind the tapped album is empty"
+    ui.back()
+    assert view(ui) == ("Albums", 2)
+
+
+@pytest.mark.stack(settings={"lib.albums_view": "coverflow"})
+def test_albums_coverflow_opens_the_centred_album(ui, mpd):
+    library(ui, "Albums")
+    assert view(ui) == ("Albums", 2)
+    names = sorted({name for name, _artist in albums(mpd)}, key=str.casefold)
+    # Centre of the strip: at rest the centred album is index 0.
+    ui.tap(180, 211)
+    assert view(ui) == (names[0], 3)
     ui.back()
     assert view(ui) == ("Albums", 2)
 

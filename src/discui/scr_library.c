@@ -36,7 +36,7 @@ struct lrow {
 };
 
 struct lib {
-	lv_obj_t *scr, *title, *list, *wall;
+	lv_obj_t *scr, *title, *list, *wall, *flow;
 	struct frame st[DEPTH];
 	int depth;
 	struct names nm;
@@ -338,11 +338,44 @@ static const char *empty_text(enum view v)
 	}
 }
 
-/* The cover wall replaces the album list when the user picked it
-   (Settings, Library, Albums view); every other view keeps its list. */
-static bool wall_on(struct lib *l)
+/* Albums view widget: 0 = list, 1 = cover wall, 2 = coverflow.
+   Only the Albums view honours lib.albums_view; every other view
+   keeps its list. */
+static int albums_widget(struct lib *l)
 {
-	return top(l)->v == V_ALBUMS && !strcmp(set_get("lib.albums_view"), "wall");
+	const char *v;
+
+	if (top(l)->v != V_ALBUMS)
+		return 0;
+	v = set_get("lib.albums_view");
+	return !strcmp(v, "wall") ? 1 : !strcmp(v, "coverflow") ? 2 : 0;
+}
+
+static int lib_first(struct lib *l)
+{
+	switch (albums_widget(l)) {
+	case 1:
+		return vgrid_first(l->wall);
+	case 2:
+		return cflow_first(l->flow);
+	default:
+		return vlist_first(l->list);
+	}
+}
+
+static void lib_refresh(struct lib *l)
+{
+	switch (albums_widget(l)) {
+	case 1:
+		vgrid_refresh(l->wall);
+		break;
+	case 2:
+		cflow_refresh(l->flow);
+		break;
+	default:
+		vlist_refresh(l->list);
+		break;
+	}
 }
 
 static void load(struct lib *l)
@@ -399,18 +432,31 @@ static void load(struct lib *l)
 	if (f->v == V_ALBUMS || f->v == V_RECENT || f->v == V_HIRES)
 		for (int i = 0; i < l->al.n; i++)
 			add_row(l, K_ALBUM, i);
-	if (wall_on(l)) {
+	switch (albums_widget(l)) {
+	case 1:
 		lv_obj_set_hidden(l->list, true);
 		lv_obj_set_hidden(l->wall, false);
+		lv_obj_set_hidden(l->flow, true);
 		vgrid_set_empty(l->wall, empty_text(f->v));
 		vgrid_reload(l->wall);
 		vgrid_scroll_to(l->wall, f->first, false);
-	} else {
+		break;
+	case 2:
+		lv_obj_set_hidden(l->list, true);
 		lv_obj_set_hidden(l->wall, true);
+		lv_obj_set_hidden(l->flow, false);
+		cflow_set_empty(l->flow, empty_text(f->v));
+		cflow_reload(l->flow);
+		cflow_scroll_to(l->flow, f->first, false);
+		break;
+	default:
+		lv_obj_set_hidden(l->wall, true);
+		lv_obj_set_hidden(l->flow, true);
 		lv_obj_set_hidden(l->list, false);
 		vlist_set_empty(l->list, empty_text(f->v));
 		vlist_reload(l->list);
 		vlist_scroll_to(l->list, f->first, false);
+		break;
 	}
 }
 
@@ -529,7 +575,7 @@ static void push(struct lib *l, const struct frame *n)
 {
 	if (l->depth == DEPTH)
 		return;
-	top(l)->first = wall_on(l) ? vgrid_first(l->wall) : vlist_first(l->list);
+	top(l)->first = lib_first(l);
 	l->st[l->depth++] = *n;
 	load(l);
 }
@@ -949,6 +995,8 @@ static void wall_hold(void *ctx, int idx)
 
 static const struct vgrid_ops wall_ops = { .count = wall_count, .cell = wall_cell, .click = wall_click, .hold = wall_hold };
 
+static const struct vgrid_ops flow_ops = { .count = wall_count, .cell = wall_cell, .click = wall_click, .hold = wall_hold };
+
 static const struct vlist_ops ops = { .count = count, .row = row, .click = click, .hold = hold, .letter = letter };
 
 static void on_event(uint32_t evs, void *ctx)
@@ -957,14 +1005,14 @@ static void on_event(uint32_t evs, void *ctx)
 
 	if (!(evs & ~EV_SECOND)) {
 		if (app.mpd.updating)
-			wall_on(l) ? vgrid_refresh(l->wall) : vlist_refresh(l->list);
+			lib_refresh(l);
 		return;
 	}
 	if (evs & EV_DB) {
-		top(l)->first = wall_on(l) ? vgrid_first(l->wall) : vlist_first(l->list);
+		top(l)->first = lib_first(l);
 		load(l);
 	} else {
-		wall_on(l) ? vgrid_refresh(l->wall) : vlist_refresh(l->list);
+		lib_refresh(l);
 	}
 }
 
@@ -996,6 +1044,10 @@ static lv_obj_t *create(void *arg)
 	lv_obj_set_size(l->wall, SCR_W, SCR_H - CONTENT_Y);
 	lv_obj_set_pos(l->wall, 0, CONTENT_Y);
 	lv_obj_set_hidden(l->wall, true);
+	l->flow = cflow_create(l->scr, &flow_ops, l);
+	lv_obj_set_size(l->flow, SCR_W, SCR_H - CONTENT_Y);
+	lv_obj_set_pos(l->flow, 0, CONTENT_Y);
+	lv_obj_set_hidden(l->flow, true);
 	l->st[0].v = V_ROOT;
 	snprintf(l->st[0].title, sizeof(l->st[0].title), "Library");
 	l->depth = 1;

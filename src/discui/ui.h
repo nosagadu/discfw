@@ -126,6 +126,15 @@ void vgrid_thumbs_ready(void);
 /* Re-render visible grids after the effective accent changed. */
 void vgrid_accent_ready(void);
 
+lv_obj_t *cflow_create(lv_obj_t *parent, const struct vgrid_ops *ops, void *ctx);
+void cflow_reload(lv_obj_t *root);
+void cflow_refresh(lv_obj_t *root);
+void cflow_scroll_to(lv_obj_t *root, int idx, bool center);
+int cflow_first(lv_obj_t *root);
+void cflow_set_empty(lv_obj_t *root, const char *text);
+int cflow_cell_of(const lv_obj_t *obj);
+bool cflow_is_part(const lv_obj_t *obj);
+
 void thumbs_init(void);
 void thumbs_poll(void);
 /* Cached album thumbnail. Returns NULL while loading (miss=false) or when

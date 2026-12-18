@@ -345,9 +345,10 @@ static bool is_target(lv_obj_t *o)
 							 &lv_buttonmatrix_class, &lv_keyboard_class, &lv_switch_class, &lv_checkbox_class,
 							 &lv_roller_class };
 
-	if (!lv_obj_get_parent(o) || o == lv_layer_top() || ui_is_modal_root(o) || vlist_is_part(o) || vgrid_is_part(o))
+	if (!lv_obj_get_parent(o) || o == lv_layer_top() || ui_is_modal_root(o) || vlist_is_part(o) || vgrid_is_part(o) ||
+	    cflow_is_part(o))
 		return false;
-	if (vlist_row_of(o) >= 0 || vgrid_cell_of(o) >= 0)
+	if (vlist_row_of(o) >= 0 || vgrid_cell_of(o) >= 0 || cflow_cell_of(o) >= 0)
 		return true;
 	if (!lv_obj_is_clickable(o))
 		return false;
@@ -493,7 +494,7 @@ static lv_obj_tree_walk_res_t targets_cb(lv_obj_t *o, void *ud)
 
 	if (lv_obj_is_hidden(o))
 		return LV_OBJ_TREE_WALK_SKIP_CHILDREN;
-	if (vlist_row_of(o) >= 0 || vgrid_cell_of(o) >= 0)
+	if (vlist_row_of(o) >= 0 || vgrid_cell_of(o) >= 0 || cflow_cell_of(o) >= 0)
 		return LV_OBJ_TREE_WALK_SKIP_CHILDREN;
 	if (!is_target(o) || !reachable(o, &a))
 		return LV_OBJ_TREE_WALK_NEXT;

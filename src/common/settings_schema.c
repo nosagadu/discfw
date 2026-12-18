@@ -98,7 +98,7 @@ const struct set_def set_defs[] = {
 	E("lib.scan", "card", "manual=Manual|card=When the card changes|mount=On every mount", "library", "Scan library"),
 	B("lib.scan_after_usb", "1", "library", "Scan after USB storage"),
 	E("lib.artist_tag", "albumartist", "artist=Artist|albumartist=Album artist", "library", "Artist list by"),
-	E("lib.albums_view", "list", "list=List|wall=Wall", "library", "Albums view"),
+	E("lib.albums_view", "list", "list=List|wall=Wall|coverflow=Coverflow", "library", "Albums view"),
 	E("lib.playlist_sort", "folder", "folder=Folder order|tags=Tags (disc, track)", "library", "New playlist order"),
 	B("lib.hidden", "0", "library", "Show hidden files"),
 	E("lib.cue_charset", "auto",

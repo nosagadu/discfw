@@ -145,6 +145,7 @@ static void fill(struct vg *vg, struct cell *cell, int idx, int cw)
 	int tw, sw;
 
 	vg->ops->cell(vg->ctx, idx, &d);
+	lv_obj_set_style_bg_color(cell->obj, app.accent, LV_STATE_PRESSED);
 	h = hash2(d.text, d.sub);
 	if (h != cell->text_hash) {
 		cell->text_hash = h;
@@ -370,9 +371,14 @@ bool vgrid_is_part(const lv_obj_t *obj)
 	return false;
 }
 
-void vgrid_thumbs_ready(void)
+void vgrid_accent_ready(void)
 {
 	for (struct vg *vg = grids; vg; vg = vg->next)
 		if (lv_obj_is_visible(vg->root))
 			layout(vg, true);
+}
+
+void vgrid_thumbs_ready(void)
+{
+	vgrid_accent_ready();
 }

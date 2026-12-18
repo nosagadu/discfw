@@ -26,6 +26,7 @@ enum app_ev {
 	EV_COVER = 1 << 13,
 	EV_EQ = 1 << 14,
 	EV_LYRICS = 1 << 15,
+	EV_ACCENT = 1 << 16,
 };
 
 struct song {
@@ -152,7 +153,8 @@ void dbg_init(void);
 void fonts_init(void);
 void theme_apply(lv_display_t *d);
 lv_color_t accent_color(int idx);
-/* Choice index of "Auto (cover)" in ui.accent: accent follows the current cover. */
-#define ACCENT_COVER 9
+/* Accent for Now Playing surfaces: the cover colour when ui.accent_cover
+   is np/all and a cover is loaded, else the fixed accent. */
+lv_color_t np_accent(void);
 /* Re-resolve the accent after the current cover changed (no-op unless the colour changed). */
 void accent_cover_changed(void);

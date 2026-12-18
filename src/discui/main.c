@@ -226,11 +226,22 @@ lv_color_t accent_color(int idx)
 static lv_color_t accent_resolved(void)
 {
 	lv_color_t c;
-	int idx = set_get_enum("ui.accent");
 
-	if (idx == ACCENT_COVER && cover_dominant(&c))
+	/* ui.accent_cover == 2 ("all"): the fixed accent follows the cover
+	   everywhere. In "np" mode app.accent stays fixed and only Now
+	   Playing uses the cover colour (see np_accent()). */
+	if (set_get_enum("ui.accent_cover") == 2 && cover_dominant(&c))
 		return c;
-	return accent_color(idx);
+	return accent_color(set_get_enum("ui.accent"));
+}
+
+lv_color_t np_accent(void)
+{
+	lv_color_t c;
+
+	if (set_get_enum("ui.accent_cover") != 0 && cover_dominant(&c))
+		return c;
+	return app.accent;
 }
 
 void theme_apply(lv_display_t *d)
@@ -249,13 +260,22 @@ void accent_cover_changed(void)
 		return;
 	app.accent = c;
 	/* Widgets read app.accent when they are (re)created or refreshed, like
-	   after the ui_restart that a ui.accent change already triggers. One
-	   invalidation makes the new colour visible on the current screen
-	   without rebuilding it. The LVGL theme is not re-created per track:
-	   discfw styles the accent explicitly, and re-init would leak and
-	   flicker for no visible gain. */
+	   after the ui_restart that a ui.accent change already triggers. Force
+	   the visible list/grid to re-render and notify screens (home icons,
+	   Now Playing buttons) so the new colour applies now, not on the next
+	   rebuild. The LVGL theme is not re-created per track: discfw styles
+	   the accent explicitly, LVGL offers no theme teardown, and re-init
+	   would leak and flicker for no visible gain. */
 	lv_obj_invalidate(lv_screen_active());
 	lv_obj_invalidate(lv_layer_top());
+	{
+		lv_obj_t *ltop = vlist_top();
+
+		if (ltop)
+			vlist_refresh(ltop);
+	}
+	vgrid_accent_ready();
+	app_notify(EV_ACCENT);
 }
 
 static volatile sig_atomic_t terminate;

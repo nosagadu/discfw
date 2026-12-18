@@ -268,6 +268,8 @@ static void on_line(struct lconn *c, char *line, void *arg)
 		kv_get(line, "key", key, sizeof(key));
 		kv_get(line, "val", v, sizeof(v));
 		set_put(key, v);
+		if (!strcmp(key, "ui.accent_cover"))
+			accent_cover_changed();
 		if (!strcmp(key, "ui.font") || !strcmp(key, "ui.accent"))
 			ui_restart();
 		else if (!strcmp(key, "ui.rotation"))

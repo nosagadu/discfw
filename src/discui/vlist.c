@@ -240,6 +240,7 @@ static void render(struct vl *vl, struct row *r, int idx, int width)
 	lv_obj_set_style_text_color(r->sub, lv_color_hex(d.disabled ? 0x5a5a5a : 0x9a9a9a), 0);
 	lv_obj_set_state(r->obj, LV_STATE_DISABLED, d.disabled);
 	lv_obj_set_style_bg_color(r->obj, lv_color_hex(0x1c1c1c), 0);
+	lv_obj_set_style_bg_color(r->obj, app.accent, LV_STATE_PRESSED);
 	lv_obj_set_style_bg_opa(r->obj, d.header ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
 	lv_label_set_text(r->sub, d.sub);
 	lv_obj_set_hidden(r->sub, !d.sub[0]);

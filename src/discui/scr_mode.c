@@ -9,7 +9,15 @@
 
 enum kind { K_STORAGE, K_USBDAC, K_BTRX, K_AIRPLAY, K_RTP };
 
-static lv_obj_t *status, *detail, *vol, *title, *artist, *controls, *play_lbl, *pair, *wifi;
+static lv_obj_t *status, *detail, *vol, *title, *artist, *controls, *play_lbl, *pair, *wifi, *mode_icon;
+
+static void accent_cb(uint32_t evs, void *ctx)
+{
+	(void)evs;
+	(void)ctx;
+	if (mode_icon)
+		lv_obj_set_style_text_color(mode_icon, app.accent, 0);
+}
 static enum kind kind;
 
 static void rate_text(char *buf, size_t len, int r)
@@ -233,6 +241,8 @@ static lv_obj_t *create(void *arg)
 	icon = ui_label(scr, app.font.icon_big,
 			kind == K_STORAGE ? LV_SYMBOL_USB : kind == K_BTRX ? LV_SYMBOL_BLUETOOTH : kind == K_AIRPLAY || kind == K_RTP ? LV_SYMBOL_WIFI : LV_SYMBOL_AUDIO);
 	lv_obj_set_style_text_color(icon, app.accent, 0);
+	mode_icon = icon;
+	app_listen(scr, EV_ACCENT, accent_cb, NULL);
 	lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, rx_layout ? 34 : 50);
 	if (rx_layout) {
 		create_btrx(scr);

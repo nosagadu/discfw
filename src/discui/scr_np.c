@@ -17,6 +17,7 @@
 
 struct np {
 	lv_obj_t *scr, *ring, *bar, *time, *fmt, *box, *img, *disc, *title, *artist, *play_lbl, *seek_lbl;
+	lv_obj_t *btn[5];
 	lv_timer_t *anim;
 	int angle, mode;
 	bool scrub;
@@ -115,8 +116,23 @@ static void update_cover(struct np *n)
 	const lv_image_dsc_t *c = cover_current();
 	int size = n->mode == CM_VINYL ? LABEL : COVER;
 
-	lv_obj_set_style_arc_color(n->ring, app.accent, LV_PART_INDICATOR);
-	lv_obj_set_style_bg_color(n->bar, app.accent, LV_PART_INDICATOR);
+	{
+		lv_color_t na = np_accent();
+		bool cov = set_get_enum("ui.accent_cover") != 0;
+
+		lv_obj_set_style_arc_color(n->ring, na, LV_PART_INDICATOR);
+		lv_obj_set_style_bg_color(n->bar, na, LV_PART_INDICATOR);
+		for (int i = 0; i < 3; i++) {
+			if (!n->btn[i])
+				continue;
+			lv_obj_set_style_bg_color(n->btn[i], cov ? na : lv_color_hex(0x2a2a2a), 0);
+			lv_obj_set_style_bg_color(n->btn[i], cov ? na : app.accent, LV_STATE_PRESSED);
+			lv_obj_set_style_bg_opa(n->btn[i], cov ? LV_OPA_70 : LV_OPA_COVER, LV_STATE_PRESSED);
+		}
+		for (int i = 3; i < 5; i++)
+			if (n->btn[i])
+				lv_obj_set_style_bg_color(n->btn[i], app.accent, LV_STATE_PRESSED);
+	}
 	if (n->mode == CM_NONE)
 		return;
 	if (!c)
@@ -189,7 +205,7 @@ static void on_event(uint32_t evs, void *ctx)
 		layout_mode(n);
 	if (evs & EV_SONG)
 		update_song(n);
-	if (evs & EV_COVER)
+	if (evs & (EV_COVER | EV_ACCENT))
 		update_cover(n);
 	if (evs & (EV_STATUS | EV_SYS | EV_SETTINGS | EV_VOLUME))
 		update_state(n);
@@ -507,15 +523,18 @@ static lv_obj_t *create(void *arg)
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_scrollable(row, false);
-	ui_round_button(row, LV_SYMBOL_PREV, 48, on_ctl, (void *)0);
+	n->btn[0] = ui_round_button(row, LV_SYMBOL_PREV, 48, on_ctl, (void *)0);
 	b = ui_round_button(row, LV_SYMBOL_PLAY, 62, on_ctl, (void *)1);
+	n->btn[1] = b;
 	n->play_lbl = lv_obj_get_child(b, 0);
-	ui_round_button(row, LV_SYMBOL_NEXT, 48, on_ctl, (void *)2);
+	n->btn[2] = ui_round_button(row, LV_SYMBOL_NEXT, 48, on_ctl, (void *)2);
 
 	b = ui_round_button(n->scr, LV_SYMBOL_LIST, 40, open_queue, n);
+	n->btn[3] = b;
 	lv_obj_set_style_bg_opa(b, LV_OPA_TRANSP, 0);
 	lv_obj_align(b, LV_ALIGN_CENTER, -128, -30);
 	b = ui_round_button(n->scr, LV_SYMBOL_BARS, 40, open_menu, n);
+	n->btn[4] = b;
 	lv_obj_set_style_bg_opa(b, LV_OPA_TRANSP, 0);
 	lv_obj_align(b, LV_ALIGN_CENTER, 128, -30);
 
@@ -530,7 +549,7 @@ static lv_obj_t *create(void *arg)
 	layout_mode(n);
 	update_song(n);
 	update_state(n);
-	app_listen(n->scr, EV_STATUS | EV_SONG | EV_COVER | EV_SECOND | EV_SETTINGS | EV_SYS | EV_VOLUME, on_event, n);
+	app_listen(n->scr, EV_STATUS | EV_SONG | EV_COVER | EV_ACCENT | EV_SECOND | EV_SETTINGS | EV_SYS | EV_VOLUME, on_event, n);
 	lv_obj_add_event_cb(n->scr, on_delete, LV_EVENT_DELETE, n);
 	return n->scr;
 }

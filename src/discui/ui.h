@@ -123,6 +123,8 @@ int vgrid_cell_of(const lv_obj_t *obj);
 bool vgrid_is_part(const lv_obj_t *obj);
 /* Called by thumbs_poll() after a thumbnail lands in the cache. */
 void vgrid_thumbs_ready(void);
+/* Re-render visible grids after the effective accent changed. */
+void vgrid_accent_ready(void);
 
 void thumbs_init(void);
 void thumbs_poll(void);

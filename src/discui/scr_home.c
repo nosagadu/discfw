@@ -16,6 +16,17 @@ static const struct tile tiles[] = {
 	{ LV_SYMBOL_SETTINGS, "Settings", &scr_settings },
 };
 
+static lv_obj_t *icons[sizeof(tiles) / sizeof(tiles[0])];
+
+static void accent_cb(uint32_t evs, void *ctx)
+{
+	(void)evs;
+	(void)ctx;
+	for (size_t i = 0; i < sizeof(icons) / sizeof(icons[0]); i++)
+		if (icons[i])
+			lv_obj_set_style_text_color(icons[i], app.accent, 0);
+}
+
 static void on_tile(lv_event_t *e)
 {
 	const struct tile *t = lv_event_get_user_data(e);
@@ -42,11 +53,13 @@ static lv_obj_t *create(void *arg)
 		lv_obj_set_style_bg_color(b, lv_color_hex(0x262626), 0);
 		lv_obj_add_event_cb(b, on_tile, LV_EVENT_CLICKED, (void *)&tiles[i]);
 		icon = ui_label(b, app.font.icon, tiles[i].sym);
+		icons[i] = icon;
 		lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, 4);
 		lv_obj_set_style_text_color(icon, app.accent, 0);
 		label = ui_label(b, app.font.s, tiles[i].label);
 		lv_obj_align(label, LV_ALIGN_BOTTOM_MID, 0, -2);
 	}
+	app_listen(scr, EV_ACCENT, accent_cb, NULL);
 	return scr;
 }
 

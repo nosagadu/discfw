@@ -4,6 +4,9 @@
 
 - USB keyboard and mouse. The mouse shows a pointer: the left button operates as a finger, the right button and the side back button go back, the wheel scrolls. The keyboard types in text fields, the arrow keys scroll lists, Esc goes back. Media keys control playback, also without a USB DAC.
 - Playlists from `.m3u` and `.m3u8` files. The player imports the files in the `Playlists` folder of the card automatically. Tap a file in Folders to import it from other folders. Paths from a computer or a phone are adjusted to the songs on the card.
+- Menus and pickers open as bottom sheets over a dimmed screen. Tap outside the sheet or press Back to close.
+- Albums view (Settings → Library → Albums view): List, Wall (cover-only grid) or Coverflow (strip with the centred cover full-size). Cover thumbnails are cached on the player (Settings → Library → Clear cover cache); a "Loading covers…" pill shows while they are being fetched, and albums without art show a vinyl disc.
+- Accent from cover (Settings → Display → Accent from cover): Off, Now Playing or Everywhere. In Now Playing mode only the progress indicator and the transport buttons follow the album art; the rest of the UI keeps the Accent color. Progress can also be a bar (Settings → Display → Progress).
 
 ### Fixed
 

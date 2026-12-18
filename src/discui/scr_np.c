@@ -9,9 +9,9 @@
 #include <string.h>
 
 #define ARC_R 171
-#define ARC_SEG 28
-#define ARC_A0 117 /* degrees (0 = east, clockwise): at the prev button */
-#define ARC_A1 63	/* at the next button */
+#define ARC_SEG 64
+#define ARC_A0 180 /* degrees (0 = east, clockwise): west edge, elapsed side */
+#define ARC_A1 0	 /* east edge, total side; sweep passes the bottom */
 #define COVER 172
 #define VINYL 180
 #define LABEL 86
@@ -21,6 +21,10 @@
 struct np {
 	lv_obj_t *scr, *ring, *prog, *bar, *time, *time_l, *time_r, *fmt, *box, *img, *disc, *title, *artist, *play_lbl, *seek_lbl;
 	lv_obj_t *btn[5];
+	lv_obj_t *arc_t[48], *arc_a[48], *arc_f[48];
+	int arc_tn, arc_an, arc_fn;
+	char fmt_last[128];
+	bool arc_mode;
 	lv_point_precise_t track_pts[ARC_SEG + 1], prog_pts[ARC_SEG + 1];
 	lv_timer_t *anim;
 	int angle, mode;
@@ -61,6 +65,81 @@ static void arc_set(struct np *n, int permille)
 	lv_line_set_points(n->prog, n->prog_pts, arc_fill(n, n->prog_pts, permille / 1000.0f));
 }
 
+static int utf8_len1(const char *p)
+{
+	unsigned char c = (unsigned char)*p;
+
+	return c < 0x80 ? 1 : (c & 0xe0) == 0xc0 ? 2 : (c & 0xf0) == 0xe0 ? 3 : (c & 0xf8) == 0xf0 ? 4 : 1;
+}
+
+/* Text bent along a circle: one label per character, centred on
+   mid_deg (0 = east, clockwise with y down), travelling dir (+1 top
+   arc, -1 bottom arc so it still reads left-to-right). Replaces the
+   previous group in objs. */
+static void arc_text_build(lv_obj_t *scr, const lv_font_t *font, lv_color_t color, int cx, int cy, int radius,
+			   float mid_deg, int dir, const char *text, lv_obj_t **objs, int *outn, int max)
+{
+	lv_point_t sz;
+	float total_ang, adv = 0, start;
+	const char *p = text;
+	int n = 0;
+
+	for (int i = 0; i < *outn; i++)
+		lv_obj_delete(objs[i]);
+	*outn = 0;
+	lv_text_get_size(&sz, text, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	total_ang = (float)sz.x / radius;
+	start = mid_deg * (float)M_PI / 180.0f - dir * total_ang / 2.0f;
+	while (*p && n < max) {
+		int len = utf8_len1(p);
+		char ch[5];
+		lv_point_t csz;
+		lv_obj_t *l;
+		float ang, x, y;
+		int w, h;
+
+		if (len > 4)
+			len = 4;
+		memcpy(ch, p, len);
+		ch[len] = 0;
+		lv_text_get_size(&csz, ch, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+		ang = start + dir * (adv + (float)csz.x / radius / 2.0f);
+		adv += (float)csz.x / radius;
+		x = cx + radius * cosf(ang);
+		y = cy + radius * sinf(ang);
+		l = lv_label_create(scr);
+		lv_obj_set_style_text_font(l, font, 0);
+		lv_obj_set_style_text_color(l, color, 0);
+		lv_label_set_text(l, ch);
+		lv_obj_set_clickable(l, false);
+		lv_obj_update_layout(l);
+		w = lv_obj_get_width(l);
+		h = lv_obj_get_height(l);
+		lv_obj_set_pos(l, (int)(x - w / 2.0f), (int)(y - h / 2.0f));
+		lv_obj_set_style_transform_pivot_x(l, LV_PCT(50), 0);
+		lv_obj_set_style_transform_pivot_y(l, LV_PCT(50), 0);
+		lv_obj_set_style_transform_rotation(l, (int32_t)((ang * 180.0f / (float)M_PI - mid_deg) * 10.0f), 0);
+		objs[n++] = l;
+		p += len;
+	}
+	*outn = n;
+}
+
+/* Title over the cover circle, artist under it, both bent along it. */
+static void arc_update_texts(struct np *n, const char *title, const char *artist)
+{
+	lv_point_t sz;
+	const lv_font_t *tf = app.font.l;
+
+	if (!n->arc_mode)
+		return;
+	lv_text_get_size(&sz, title, tf, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	if (sz.x > 102 * 2.4f) /* too wide for the arc: drop a font size */
+		tf = app.font.m;
+	arc_text_build(n->scr, tf, lv_color_white(), SCR_R, SCR_R - 30, 102, 270, 1, title, n->arc_t, &n->arc_tn, 48);
+	arc_text_build(n->scr, app.font.s, lv_color_hex(0xb0b0b0), SCR_R, SCR_R - 30, 102, 90, -1, artist, n->arc_a, &n->arc_an, 48);
+}
+
 static void update_time(struct np *n)
 {
 	char a[16], b[16];
@@ -99,16 +178,21 @@ static const char *rate_bits(char *buf, size_t len)
 static void update_format(struct np *n)
 {
 	const char *uri = app.mpd.cur.uri, *dot = strrchr(uri, '.');
-	char ext[8] = "", rb[48];
+	char ext[8] = "", rb[48], buf[128];
 
 	if (dot && strlen(dot) < sizeof(ext))
 		for (int i = 0; dot[i + 1]; i++)
 			ext[i] = (char)(dot[i + 1] >= 'a' && dot[i + 1] <= 'z' ? dot[i + 1] - 32 : dot[i + 1]), ext[i + 1] = 0;
-	if (!app.mpd.rate) {
-		lv_label_set_text(n->fmt, ext);
-		return;
+	if (!app.mpd.rate)
+		snprintf(buf, sizeof(buf), "%s", ext);
+	else
+		snprintf(buf, sizeof(buf), "%s  %s  %s", ext, rate_bits(rb, sizeof(rb)), ui_out_symbol());
+	lv_label_set_text(n->fmt, buf);
+	if (n->arc_mode && strcmp(buf, n->fmt_last)) {
+		snprintf(n->fmt_last, sizeof(n->fmt_last), "%s", buf);
+		arc_text_build(n->scr, &lv_font_montserrat_14, lv_color_hex(0x8a8a8a), SCR_R, SCR_R - 30, 128, 90, -1, buf,
+			       n->arc_f, &n->arc_fn, 48);
 	}
-	lv_label_set_text_fmt(n->fmt, "%s  %s  %s", ext, rate_bits(rb, sizeof(rb)), ui_out_symbol());
 }
 
 static bool animate(struct np *n)
@@ -190,6 +274,16 @@ static void layout_mode(struct np *n)
 	lv_obj_set_hidden(n->time, !bar);
 	lv_obj_set_hidden(n->time_l, bar);
 	lv_obj_set_hidden(n->time_r, bar);
+	n->arc_mode = !bar;
+	lv_obj_set_hidden(n->title, !bar);
+	lv_obj_set_hidden(n->artist, !bar);
+	lv_obj_set_hidden(n->fmt, !bar);
+	for (int i = 0; i < n->arc_tn; i++)
+		lv_obj_set_hidden(n->arc_t[i], bar);
+	for (int i = 0; i < n->arc_an; i++)
+		lv_obj_set_hidden(n->arc_a[i], bar);
+	for (int i = 0; i < n->arc_fn; i++)
+		lv_obj_set_hidden(n->arc_f[i], bar);
 	if (n->mode == CM_VINYL) {
 		lv_obj_set_size(n->box, LABEL, LABEL);
 		lv_obj_set_style_radius(n->box, LV_RADIUS_CIRCLE, 0);
@@ -212,21 +306,24 @@ static void layout_mode(struct np *n)
 		lv_obj_align(n->btn[1], LV_ALIGN_CENTER, 0, 134);
 		lv_obj_align(n->btn[2], LV_ALIGN_CENTER, 68, 134);
 	} else {
-		/* Arc layout: title over the cover inside the same circle,
-		   artist and format line under it, split times at the arc
-		   ends, play lowest, prev/next a little higher. */
+		/* Arc layout: curved title/artist/format along the cover
+		   circle, split times at the edge arc's west/east ends,
+		   play lowest, prev/next higher to clear the arc. */
 		lv_obj_align(n->box, LV_ALIGN_CENTER, 0, -30);
 		lv_obj_align(n->disc, LV_ALIGN_CENTER, 0, -30);
-		lv_obj_set_width(n->title, 230);
-		lv_obj_align(n->title, LV_ALIGN_TOP_MID, 0, 34);
-		lv_obj_set_width(n->artist, 240);
-		lv_obj_align(n->artist, LV_ALIGN_TOP_MID, 0, 238);
-		lv_obj_align(n->fmt, LV_ALIGN_TOP_MID, 0, 262);
-		lv_obj_align(n->time_l, LV_ALIGN_CENTER, -71, 104);
-		lv_obj_align(n->time_r, LV_ALIGN_CENTER, 71, 104);
-		lv_obj_align(n->btn[0], LV_ALIGN_CENTER, -69, 135);
+		lv_obj_align(n->time_l, LV_ALIGN_CENTER, -138, 0);
+		lv_obj_align(n->time_r, LV_ALIGN_CENTER, 138, 0);
+		lv_obj_align(n->btn[0], LV_ALIGN_CENTER, -78, 84);
 		lv_obj_align(n->btn[1], LV_ALIGN_CENTER, 0, 148);
-		lv_obj_align(n->btn[2], LV_ALIGN_CENTER, 69, 135);
+		lv_obj_align(n->btn[2], LV_ALIGN_CENTER, 78, 84);
+		arc_update_texts(n, lv_label_get_text(n->title), lv_label_get_text(n->artist));
+		{
+			const char *ft = lv_label_get_text(n->fmt);
+
+			snprintf(n->fmt_last, sizeof(n->fmt_last), "%s", ft);
+			arc_text_build(n->scr, &lv_font_montserrat_14, lv_color_hex(0x8a8a8a), SCR_R, SCR_R - 30, 128, 90, -1, ft,
+				       n->arc_f, &n->arc_fn, 48);
+		}
 	}
 	n->angle = 0;
 	lv_image_set_rotation(n->img, 0);
@@ -239,14 +336,18 @@ static void update_song(struct np *n)
 	const struct song *s = &app.mpd.cur;
 
 	if (!s->uri[0]) {
-		lv_label_set_text(n->title, app.mpd.connected ? "Nothing playing" : "Music service starting…");
+		const char *t = app.mpd.connected ? "Nothing playing" : "Music service starting…";
+
+		lv_label_set_text(n->title, t);
 		lv_label_set_text(n->artist, "");
+		arc_update_texts(n, t, "");
 		return;
 	}
 	if (strcmp(lv_label_get_text(n->title), s->title))
 		lv_label_set_text(n->title, s->title);
 	snprintf(line, sizeof(line), "%s%s%s", s->artist, s->artist[0] && s->album[0] ? " — " : "", s->album);
 	lv_label_set_text(n->artist, line);
+	arc_update_texts(n, lv_label_get_text(n->title), line);
 }
 
 static void update_state(struct np *n)

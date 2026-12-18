@@ -33,7 +33,7 @@ struct cell {
 };
 
 struct vg {
-	lv_obj_t *root, *scroller, *spacer, *empty;
+	lv_obj_t *root, *scroller, *spacer, *empty, *load;
 	const struct vgrid_ops *ops;
 	void *ctx;
 	int count, pitch, last_prefetch;
@@ -204,6 +204,7 @@ static void layout(struct vg *vg, bool force)
 		}
 	}
 	prefetch(vg, first_row);
+	lv_obj_set_hidden(vg->load, thumbs_pending() == 0);
 }
 
 static void on_scroll(lv_event_t *e)
@@ -258,6 +259,17 @@ lv_obj_t *vgrid_create(lv_obj_t *parent, const struct vgrid_ops *ops, void *ctx)
 	lv_obj_set_style_text_color(vg->empty, lv_color_hex(0x8a8a8a), 0);
 	lv_obj_align(vg->empty, LV_ALIGN_TOP_MID, 0, 60);
 	lv_obj_set_hidden(vg->empty, true);
+
+	vg->load = ui_label(vg->root, app.font.s, "Loading covers…");
+	lv_obj_set_width(vg->load, 150);
+	lv_obj_set_style_text_align(vg->load, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_set_style_text_color(vg->load, lv_color_hex(0xb0b0b0), 0);
+	lv_obj_set_style_bg_color(vg->load, lv_color_hex(0x303030), 0);
+	lv_obj_set_style_bg_opa(vg->load, LV_OPA_80, 0);
+	lv_obj_set_style_radius(vg->load, 12, 0);
+	lv_obj_set_style_pad_ver(vg->load, 5, 0);
+	lv_obj_align(vg->load, LV_ALIGN_TOP_MID, 0, 8);
+	lv_obj_set_hidden(vg->load, true);
 	return vg->root;
 }
 

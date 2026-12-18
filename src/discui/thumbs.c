@@ -41,7 +41,7 @@ struct tentry {
 	lv_image_dsc_t dsc;
 	uint8_t *buf;
 	unsigned age, refs;
-	bool miss;
+	bool miss, stale;
 };
 
 struct job {
@@ -56,7 +56,7 @@ static int jhead, jcount;
 static char *done_key, *mpd_sock;
 static uint8_t *done_buf;
 static uint32_t done_hash;
-static bool done_miss, done;
+static bool done_miss, done, busy;
 
 static pthread_t thread;
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
@@ -445,6 +445,7 @@ static void process(struct mpd_connection **cp, const struct job *j)
 	done_buf = buf;
 	done_miss = miss;
 	done = true;
+	busy = false;
 	pthread_mutex_unlock(&mu);
 }
 
@@ -462,6 +463,7 @@ static void *worker(void *arg)
 		j = jobs[jhead];
 		jhead = (jhead + 1) % JOBS;
 		jcount--;
+		busy = true;
 		pthread_mutex_unlock(&mu);
 		while (!app.sys.screen_on)
 			usleep(100000);
@@ -490,6 +492,8 @@ const lv_image_dsc_t *thumb_get(const char *album, const char *artist, bool *mis
 	make_key(key, sizeof(key), album, artist);
 	hash = hash_str(key);
 	e = find_ram(hash, key);
+	if (e && e->stale)
+		e = NULL; /* cleared while pinned by a visible cell: re-resolve */
 	if (!e) {
 		/* Synchronous disk hit: queueing behind the resolve worker made
 		   cached covers reload on every visit. A ~13 KB JPEG decode is
@@ -533,8 +537,11 @@ const lv_image_dsc_t *thumb_get(const char *album, const char *artist, bool *mis
 void thumb_release(const lv_image_dsc_t *dsc)
 {
 	for (int i = 0; i < RAM_N; i++)
-		if (&ram[i].dsc == dsc && ram[i].refs)
-			ram[i].refs--;
+		if (&ram[i].dsc == dsc && ram[i].refs && --ram[i].refs == 0 && ram[i].stale) {
+			free(ram[i].key);
+			free(ram[i].buf);
+			memset(&ram[i], 0, sizeof(ram[i]));
+		}
 }
 
 void thumbs_request(const char *album, const char *artist)
@@ -574,6 +581,12 @@ static void insert_done(char *key, uint8_t *buf, uint32_t hash, bool miss)
 {
 	struct tentry *v = NULL, *old = find_ram(hash, key);
 
+	if (old && old->stale && !old->refs) {
+		free(old->key);
+		free(old->buf);
+		memset(old, 0, sizeof(*old));
+		old = NULL;
+	}
 	if (old) { /* queued twice while the first fetch was running */
 		old->age = ++rage;
 		free(key);
@@ -631,6 +644,86 @@ void thumbs_poll(void)
 	pthread_mutex_unlock(&mu);
 	insert_done(key, buf, hash, miss);
 	vgrid_thumbs_ready();
+	cflow_thumbs_ready();
+}
+
+int thumbs_pending(void)
+{
+	int n;
+
+	pthread_mutex_lock(&mu);
+	n = jcount + (busy ? 1 : 0) + (done ? 1 : 0);
+	pthread_mutex_unlock(&mu);
+	return n;
+}
+
+/* Drop every cached tile. Unpinned RAM entries are freed now; pinned
+   ones (held by a visible cell) turn stale and are freed on release,
+   so clearing can never dangle a displayed image. */
+void thumbs_clear(void)
+{
+	DIR *d;
+	struct dirent *e;
+	char full[512];
+
+	pthread_mutex_lock(&mu);
+	jcount = 0;
+	pthread_mutex_unlock(&mu);
+	for (int i = 0; i < RAM_N; i++) {
+		if (!ram[i].key)
+			continue;
+		if (ram[i].refs) {
+			ram[i].stale = true;
+		} else {
+			free(ram[i].key);
+			free(ram[i].buf);
+			memset(&ram[i], 0, sizeof(ram[i]));
+		}
+	}
+	d = opendir(thumbs_dir());
+	if (!d)
+		return;
+	while ((e = readdir(d))) {
+		size_t ln = strlen(e->d_name);
+
+		if (ln < 5 || strcmp(e->d_name + ln - 4, ".raw"))
+			continue;
+		snprintf(full, sizeof(full), "%s/%s", thumbs_dir(), e->d_name);
+		unlink(full);
+	}
+	closedir(d);
+}
+
+void thumbs_cache_info(char *buf, size_t len)
+{
+	DIR *d;
+	struct dirent *e;
+	char full[512];
+	unsigned long long bytes = 0;
+	int n = 0;
+
+	d = opendir(thumbs_dir());
+	if (d) {
+		while ((e = readdir(d))) {
+			struct stat st;
+			size_t ln = strlen(e->d_name);
+
+			if (ln < 5 || strcmp(e->d_name + ln - 4, ".raw"))
+				continue;
+			snprintf(full, sizeof(full), "%s/%s", thumbs_dir(), e->d_name);
+			if (!stat(full, &st)) {
+				bytes += (unsigned long long)st.st_size;
+				n++;
+			}
+		}
+		closedir(d);
+	}
+	if (!n)
+		snprintf(buf, len, "No cached covers");
+	else if (bytes < (1024ULL << 10))
+		snprintf(buf, len, "%d covers · %llu KB", n, bytes >> 10);
+	else
+		snprintf(buf, len, "%d covers · %llu.%llu MB", n, bytes >> 20, (bytes >> 10 & 1023) * 10 / 1024);
 }
 
 void thumbs_init(void)

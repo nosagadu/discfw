@@ -28,7 +28,7 @@ struct cfcell {
 };
 
 struct cf {
-	lv_obj_t *root, *scroller, *spacer, *empty, *caption_t, *caption_s;
+	lv_obj_t *root, *scroller, *spacer, *empty, *caption_t, *caption_s, *load;
 	const struct vgrid_ops *ops;
 	void *ctx;
 	int count, last_center, last_prefetch;
@@ -224,6 +224,7 @@ static void layout(struct cf *cf, bool force)
 	lv_obj_set_hidden(cf->caption_t, cf->count == 0);
 	lv_obj_set_hidden(cf->caption_s, cf->count == 0);
 	prefetch(cf, center);
+	lv_obj_set_hidden(cf->load, thumbs_pending() == 0);
 }
 
 static void on_scroll(lv_event_t *e)
@@ -290,6 +291,17 @@ lv_obj_t *cflow_create(lv_obj_t *parent, const struct vgrid_ops *ops, void *ctx)
 	lv_obj_set_style_text_color(cf->empty, lv_color_hex(0x8a8a8a), 0);
 	lv_obj_align(cf->empty, LV_ALIGN_TOP_MID, 0, 60);
 	lv_obj_set_hidden(cf->empty, true);
+
+	cf->load = ui_label(cf->root, app.font.s, "Loading covers…");
+	lv_obj_set_width(cf->load, 150);
+	lv_obj_set_style_text_align(cf->load, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_set_style_text_color(cf->load, lv_color_hex(0xb0b0b0), 0);
+	lv_obj_set_style_bg_color(cf->load, lv_color_hex(0x303030), 0);
+	lv_obj_set_style_bg_opa(cf->load, LV_OPA_80, 0);
+	lv_obj_set_style_radius(cf->load, 12, 0);
+	lv_obj_set_style_pad_ver(cf->load, 5, 0);
+	lv_obj_align(cf->load, LV_ALIGN_TOP_MID, 0, 8);
+	lv_obj_set_hidden(cf->load, true);
 	return cf->root;
 }
 
@@ -322,6 +334,13 @@ void cflow_reload(lv_obj_t *root)
 void cflow_refresh(lv_obj_t *root)
 {
 	layout(get(root), true);
+}
+
+void cflow_thumbs_ready(void)
+{
+	for (struct cf *cf = flows; cf; cf = cf->next)
+		if (lv_obj_is_visible(cf->root))
+			layout(cf, true);
 }
 
 static void scroll_to_idx(struct cf *cf, int idx)

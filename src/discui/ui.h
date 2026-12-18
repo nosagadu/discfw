@@ -134,6 +134,8 @@ int cflow_first(lv_obj_t *root);
 void cflow_set_empty(lv_obj_t *root, const char *text);
 int cflow_cell_of(const lv_obj_t *obj);
 bool cflow_is_part(const lv_obj_t *obj);
+/* Called by thumbs_poll() after a thumbnail lands in the cache. */
+void cflow_thumbs_ready(void);
 
 void thumbs_init(void);
 void thumbs_poll(void);
@@ -144,6 +146,11 @@ const lv_image_dsc_t *thumb_get(const char *album, const char *artist, bool *mis
 void thumb_release(const lv_image_dsc_t *dsc);
 /* Queue a thumbnail fetch (disk cache, then folder/embedded art) if needed. */
 void thumbs_request(const char *album, const char *artist);
+/* Queued + in-flight resolves (for loading indicators). */
+int thumbs_pending(void);
+/* Drop all cached tiles (RAM + disk); safe while cells display them. */
+void thumbs_clear(void);
+void thumbs_cache_info(char *buf, size_t len);
 
 void shade_drag(int dy, bool released);
 void shade_lift(int dy, bool released);

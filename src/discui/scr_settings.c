@@ -41,7 +41,8 @@ static const struct page_def pages[] = {
 enum kind { R_SET, R_ACTION, R_INFO, R_PAGE, R_KV, R_HEADER };
 
 enum action {
-	A_SCAN, A_RESCAN, A_LIB_RESET, A_STORAGE, A_USBDAC, A_REBOOT, A_POWEROFF, A_RESET_UI, A_RESET_SETTINGS, A_ZONE, A_PROFILE,
+	A_SCAN, A_RESCAN, A_LIB_RESET, A_CLEAR_THUMBS, A_STORAGE, A_USBDAC, A_REBOOT, A_POWEROFF, A_RESET_UI, A_RESET_SETTINGS, A_ZONE,
+	A_PROFILE,
 	A_SLEEP, A_WIFI, A_BT, A_EQ, A_SETTIME, A_BTRX, A_AIRPLAY, A_RTP, A_SOURCE, A_LICENSE, A_BLOBS, A_OSS, A_UPDATE, A_OTA,
 	A_CHANGELOG, A_NOTES
 };
@@ -591,6 +592,11 @@ static void library_rows(struct spage *p)
 	add_action(p, A_SCAN, "Scan for changes", NULL);
 	add_action(p, A_RESCAN, "Rescan all files", NULL);
 	add_action(p, A_LIB_RESET, "Reset library database…", NULL);
+	{
+		struct srow *r = add_action(p, A_CLEAR_THUMBS, "Clear cover cache", NULL);
+
+		thumbs_cache_info(r->sub, sizeof(r->sub));
+	}
 }
 
 static void build(struct spage *p)
@@ -784,6 +790,13 @@ static void lib_reset(void *ctx)
 	sysc_send("library reset");
 }
 
+static void thumbs_cleared(void *ctx)
+{
+	(void)ctx;
+	thumbs_clear();
+	ui_toast("Cover cache cleared");
+}
+
 static void reset_ui(void *ctx)
 {
 	(void)ctx;
@@ -935,6 +948,9 @@ static void click(void *ctx, int idx)
 		break;
 	case A_LIB_RESET:
 		ui_confirm("Delete the library database and scan again?", "Reset", lib_reset, NULL);
+		break;
+	case A_CLEAR_THUMBS:
+		ui_confirm("Delete all cached album covers? They rebuild as you browse.", "Delete", thumbs_cleared, NULL);
 		break;
 	case A_STORAGE:
 		ui_choice("Restart as USB storage? The player can't play until you leave.", "Once", "Always", mode_picked, "storage");

@@ -1,5 +1,6 @@
 #include "ui.h"
 
+#include <disc/settings.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,7 +28,7 @@ struct cfcell {
 };
 
 struct cf {
-	lv_obj_t *root, *scroller, *spacer, *empty, *caption;
+	lv_obj_t *root, *scroller, *spacer, *empty, *caption_t, *caption_s;
 	const struct vgrid_ops *ops;
 	void *ctx;
 	int count, last_center, last_prefetch;
@@ -40,6 +41,12 @@ static struct cf *flows;
 static struct cf *get(lv_obj_t *root)
 {
 	return lv_obj_get_user_data(root);
+}
+
+/* The centred caption is the "active" item, like vlist's marquee rule. */
+static lv_label_long_mode_t cap_mode(void)
+{
+	return !strcmp(set_get("ui.marquee"), "off") ? LV_LABEL_LONG_MODE_DOTS : LV_LABEL_LONG_MODE_SCROLL_CIRCULAR;
 }
 
 static int center_idx(struct cf *cf)
@@ -114,12 +121,12 @@ static void fill(struct cf *cf, struct cfcell *cell, int idx)
 	got = thumb_get(d.album, d.artist, &miss);
 	if (!got) {
 		thumbs_request(d.album, d.artist);
-		got = cover_placeholder();
+		got = vinyl_disc(); /* no cover (yet): show a disc, not a grey box */
 	}
 	if (got != cell->dsc) {
 		cell_release(cell);
 		cell->dsc = got;
-		cell->owned = got != cover_placeholder();
+		cell->owned = got != vinyl_disc();
 		lv_image_set_src(cell->img, got);
 		lv_image_set_pivot(cell->img, got->header.w / 2, got->header.h / 2);
 	} else if (cell->owned) {
@@ -151,15 +158,19 @@ static void prefetch(struct cf *cf, int center)
 static void layout(struct cf *cf, bool force)
 {
 	lv_area_t c;
-	int vw, vh, sx, center, cy;
+	int vw, sx, center, cy;
 	struct cfcell *ccell = NULL;
 
 	lv_obj_get_coords(cf->scroller, &c);
 	vw = lv_area_get_width(&c);
-	vh = lv_area_get_height(&c);
 	sx = lv_obj_get_scroll_x(cf->scroller);
 	center = center_idx(cf);
-	cy = (vh - CF_IMG) / 2;
+	/* Centre the selected cover on the screen itself (the strip starts
+	   at CONTENT_Y, so the scroller's own centre sits too low), nudged
+	   up so the caption hugs the cover instead of floating below it. */
+	cy = SCR_H / 2 - CONTENT_Y - CF_IMG / 2 - 20;
+	if (cy < 0)
+		cy = 0;
 	for (int k = 0; k < CF_POOL; k++) {
 		int idx = center - 3 + k;
 		struct cfcell *cell = &cf->cells[((idx % CF_POOL) + CF_POOL) % CF_POOL];
@@ -172,6 +183,9 @@ static void layout(struct cf *cf, bool force)
 			lv_obj_set_hidden(cell->obj, true);
 			continue;
 		}
+		/* Straight strip: rotating/dropping side covers made scrolling
+		   jank (per-frame matrix resampling of 176 px images), so sizes
+		   and positions stay axis-aligned like a plain coverflow. */
 		lv_obj_set_pos(cell->obj, vw / 2 + idx * CF_STEP - CF_IMG / 2, cy);
 		lv_obj_set_hidden(cell->obj, false);
 		if (force || cell->idx != idx) {
@@ -194,19 +208,21 @@ static void layout(struct cf *cf, bool force)
 	if (ccell)
 		lv_obj_move_foreground(ccell->obj);
 	/* Caption just under the strip, where the round screen is still wide. */
-	lv_obj_align(cf->caption, LV_ALIGN_TOP_MID, 0, cy + CF_IMG + 14);
+	lv_obj_align(cf->caption_t, LV_ALIGN_TOP_MID, 0, cy + CF_IMG + 6);
+	lv_obj_align(cf->caption_s, LV_ALIGN_TOP_MID, 0, cy + CF_IMG + 6 + lv_font_get_line_height(app.font.m) + 2);
 	if (force || center != cf->last_center) {
 		struct vcell d = { 0 };
-		char line[320];
 
 		cf->last_center = center;
 		if (cf->count > 0) {
 			cf->ops->cell(cf->ctx, center, &d);
-			snprintf(line, sizeof(line), "%s%s%s", d.text, d.sub[0] ? " · " : "", d.sub);
-			lv_label_set_text(cf->caption, line);
+			lv_label_set_long_mode(cf->caption_t, cap_mode());
+			lv_label_set_text(cf->caption_t, d.text);
+			lv_label_set_text(cf->caption_s, d.sub);
 		}
 	}
-	lv_obj_set_hidden(cf->caption, cf->count == 0);
+	lv_obj_set_hidden(cf->caption_t, cf->count == 0);
+	lv_obj_set_hidden(cf->caption_s, cf->count == 0);
 	prefetch(cf, center);
 }
 
@@ -258,12 +274,17 @@ lv_obj_t *cflow_create(lv_obj_t *parent, const struct vgrid_ops *ops, void *ctx)
 	for (int i = 0; i < CF_POOL; i++)
 		build_cell(cf, &cf->cells[i]);
 
-	cf->caption = ui_label(cf->root, app.font.m, "");
-	lv_obj_set_size(cf->caption, 240, lv_font_get_line_height(app.font.m));
-	lv_obj_set_style_text_align(cf->caption, LV_TEXT_ALIGN_CENTER, 0);
-	lv_label_set_long_mode(cf->caption, LV_LABEL_LONG_MODE_DOTS);
-	lv_obj_set_style_text_color(cf->caption, lv_color_hex(0xc8c8c8), 0);
-	lv_obj_set_hidden(cf->caption, true);
+	cf->caption_t = ui_label(cf->root, app.font.m, "");
+	lv_obj_set_size(cf->caption_t, 240, lv_font_get_line_height(app.font.m));
+	lv_obj_set_style_text_align(cf->caption_t, LV_TEXT_ALIGN_CENTER, 0);
+	lv_label_set_long_mode(cf->caption_t, LV_LABEL_LONG_MODE_DOTS);
+	cf->caption_s = ui_label(cf->root, app.font.s, "");
+	lv_obj_set_size(cf->caption_s, 240, lv_font_get_line_height(app.font.s));
+	lv_obj_set_style_text_align(cf->caption_s, LV_TEXT_ALIGN_CENTER, 0);
+	lv_label_set_long_mode(cf->caption_s, LV_LABEL_LONG_MODE_DOTS);
+	lv_obj_set_style_text_color(cf->caption_s, lv_color_hex(0x8a8a8a), 0);
+	lv_obj_set_hidden(cf->caption_t, true);
+	lv_obj_set_hidden(cf->caption_s, true);
 
 	cf->empty = ui_label(cf->root, app.font.m, "");
 	lv_obj_set_style_text_color(cf->empty, lv_color_hex(0x8a8a8a), 0);

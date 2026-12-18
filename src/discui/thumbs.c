@@ -222,9 +222,16 @@ static char *find_uri(struct mpd_connection **cp, const char *album, const char 
 	struct mpd_song *s;
 	struct mpd_connection *c;
 
-	if (!filter_quote(a, sizeof(a), album) || !filter_quote(b, sizeof(b), artist))
+	if (!filter_quote(a, sizeof(a), album))
 		return NULL;
-	snprintf(expr, sizeof(expr), "((Album == %s) AND (AlbumArtist == %s))", a, b);
+	if (artist[0]) {
+		if (!filter_quote(b, sizeof(b), artist))
+			return NULL;
+		snprintf(expr, sizeof(expr), "((Album == %s) AND (AlbumArtist == %s))", a, b);
+	} else {
+		/* No artist tag: an AlbumArtist == "" constraint matches nothing. */
+		snprintf(expr, sizeof(expr), "(Album == %s)", a);
+	}
 	*cp = conn_ensure(*cp);
 	c = *cp;
 	if (!c)
@@ -330,12 +337,18 @@ static void process(struct mpd_connection **cp, const struct job *j)
 			free(img);
 			free(dir);
 			free(uri);
-		}
-		if (buf)
-			write_disk(j->hash, buf, (size_t)THUMB_PX * THUMB_PX * 4);
-		else {
+			if (buf)
+				write_disk(j->hash, buf, (size_t)THUMB_PX * THUMB_PX * 4);
+			else {
+				miss = true;
+				write_disk(j->hash, NULL, 0);
+			}
+		} else {
+			/* No URI resolved (MPD busy, tag mismatch...). Keep this miss
+			   in RAM only: an empty marker file would hide the cover
+			   forever after one transient failure. It retries once the
+			   RAM entry is evicted. */
 			miss = true;
-			write_disk(j->hash, NULL, 0);
 		}
 	}
 	pthread_mutex_lock(&mu);

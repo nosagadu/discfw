@@ -19,7 +19,7 @@
 
 struct modal {
 	lv_obj_t *root;
-	lv_obj_t *sheet;
+	lv_obj_t *sheet, *list;
 	const char *kind;
 	char title[128];
 	void (*on_close)(struct modal *m, int result);
@@ -299,6 +299,8 @@ static void modal_finish(struct modal *m, int result)
 		return;
 	memmove(modals + i, modals + i + 1, (n_modals - i - 1) * sizeof(*modals));
 	n_modals--;
+	if (m->sheet)
+		lv_anim_delete(m->sheet, NULL); /* slide-in must not outlive the modal */
 	lv_obj_delete_async(m->root);
 	if (m->on_close)
 		m->on_close(m, result);
@@ -443,7 +445,9 @@ static struct modal *sheet_new(const char *kind, const char *title, int height)
 	lv_obj_set_style_radius(m->sheet, 24, 0);
 	lv_obj_set_style_clip_corner(m->sheet, true, 0);
 	lv_obj_set_scrollable(m->sheet, false);
-	lv_obj_set_pos(m->sheet, 0, SCR_H);
+	/* Start at the final position so the list inside lays out with its
+	   real geometry; the slide-in moves it off-screen and back. */
+	lv_obj_set_pos(m->sheet, 0, SCR_H - height);
 	if (title && *title) {
 		t = ui_label(m->sheet, app.font.title, title);
 		lv_obj_set_size(t, 220, lv_font_get_line_height(app.font.title));
@@ -457,21 +461,39 @@ static struct modal *sheet_new(const char *kind, const char *title, int height)
 	return m;
 }
 
+static void sheet_anim_done(lv_anim_t *a)
+{
+	struct modal *m = lv_anim_get_user_data(a);
+
+	if (m->list) {
+		lv_obj_update_layout(m->sheet);
+		vlist_refresh(m->list);
+	}
+}
+
 static void sheet_slide_in(struct modal *m, int height)
 {
 	lv_anim_t a;
 	int32_t end = SCR_H - height;
 
+	/* The list was laid out while the sheet sat off-screen, which gives
+	   it narrow centred rows; re-layout once the sheet is in place. */
 	if (app.host) {
 		lv_obj_set_y(m->sheet, end);
+		lv_obj_update_layout(m->sheet);
+		if (m->list)
+			vlist_refresh(m->list);
 		return;
 	}
+	lv_obj_set_y(m->sheet, SCR_H);
 	lv_anim_init(&a);
 	lv_anim_set_exec_cb(&a, sheet_set_y);
 	lv_anim_set_var(&a, m->sheet);
 	lv_anim_set_values(&a, SCR_H, end);
 	lv_anim_set_duration(&a, 180);
 	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+	lv_anim_set_user_data(&a, m);
+	lv_anim_set_completed_cb(&a, sheet_anim_done);
 	lv_anim_start(&a);
 }
 
@@ -501,6 +523,7 @@ static void open_menu(const char *title, const char *const *items, const lv_colo
 		memcpy(m->swatches, swatches, n * sizeof(*swatches));
 	}
 	list = vlist_create(m->sheet, &menu_ops, m);
+	m->list = list;
 	lv_obj_set_size(list, SCR_W, h - SHEET_HEAD - SHEET_TAIL);
 	lv_obj_set_pos(list, 0, SHEET_HEAD);
 	vlist_reload(list);

@@ -115,12 +115,12 @@ static void fill(struct vg *vg, struct cell *cell, int idx, int cw)
 	got = thumb_get(d.album, d.artist, &miss);
 	if (!got) {
 		thumbs_request(d.album, d.artist);
-		got = cover_placeholder();
+		got = vinyl_disc(); /* no cover (yet): show a disc, not a grey box */
 	}
 	if (got != cell->dsc) {
 		cell_release(cell);
 		cell->dsc = got;
-		cell->owned = got != cover_placeholder();
+		cell->owned = got != vinyl_disc();
 		lv_image_set_src(cell->img, got);
 	} else if (cell->owned) {
 		thumb_release(got); /* same cover: drop the extra pin from thumb_get() */

@@ -9,9 +9,23 @@ pytestmark = pytest.mark.ui
 
 DAWN = "Alpha Band/First Light/01 Dawn.flac"
 LONG = "Long/Long Song.flac"
-MENU = ["Play order", "Queue", "Add to playlist…", "Go to folder", "Lyrics", "Song info", "Cover style", "Sleep timer"]
-ORDERS = {"Sequential": ("1", "0", "0"), "Shuffle": ("1", "1", "0"), "Sequential, no loop": ("0", "0", "0"),
-          "Repeat one": ("1", "0", "1"), "Single track": ("0", "0", "1")}
+MENU = [
+    "Play order",
+    "Queue",
+    "Add to playlist…",
+    "Go to folder",
+    "Lyrics",
+    "Song info",
+    "Cover style",
+    "Sleep timer",
+]
+ORDERS = {
+    "Sequential": ("1", "0", "0"),
+    "Shuffle": ("1", "1", "0"),
+    "Sequential, no loop": ("0", "0", "0"),
+    "Repeat one": ("1", "0", "1"),
+    "Single track": ("0", "0", "1"),
+}
 
 
 def now_playing(ui, mpd, *uris, play=True):
@@ -22,12 +36,16 @@ def now_playing(ui, mpd, *uris, play=True):
     ui.goto("nowplaying")
     if play:
         title = mpd.current()["Title"]
-        return ui.wait(lambda s: s["title"] == title and s["state"] == PLAY, what="song in UI")
+        return ui.wait(
+            lambda s: s["title"] == title and s["state"] == PLAY, what="song in UI"
+        )
     return ui.state()
 
 
 def buttons(ui):
-    return sorted((t for t in ui.targets() if t.kind == "button"), key=lambda t: (t.y > 250, t.x))
+    return sorted(
+        (t for t in ui.targets() if t.kind == "button"), key=lambda t: (t.y > 250, t.x)
+    )
 
 
 def transport(ui):
@@ -39,7 +57,9 @@ def tap(ui, t):
 
 
 def cover(ui):
-    return next(t for t in ui.targets() if t.kind == "obj" and abs(t.x - 180) < 10 and t.w > 80)
+    return next(
+        t for t in ui.targets() if t.kind == "obj" and abs(t.x - 180) < 10 and t.w > 80
+    )
 
 
 def open_menu(ui):
@@ -79,7 +99,9 @@ def test_buttons_layout(ui, mpd):
     prev, play, nxt = transport(ui)
     assert prev.x < play.x < nxt.x
     assert play.w > prev.w == nxt.w
-    assert all(280 < b.y < 340 for b in (prev, play, nxt))
+    # Arc layout: prev/next sit higher, play is the lowest button.
+    assert prev.y == nxt.y < play.y
+    assert 240 < prev.y < 280 < play.y < 340
 
 
 def test_transport_buttons_drive_mpd(ui, mpd):
@@ -118,7 +140,13 @@ def test_play_order_pick_sets_mpd_flags(ui, mpd):
     now_playing(ui, mpd, LONG)
     current = "Sequential, no loop"
     assert flags(mpd.status()) == ORDERS[current]
-    for label in ["Shuffle", "Repeat one", "Single track", "Sequential", "Sequential, no loop"]:
+    for label in [
+        "Shuffle",
+        "Repeat one",
+        "Single track",
+        "Sequential",
+        "Sequential, no loop",
+    ]:
         st = menu(ui, "Play order")
         assert (st["modalk"], st["modalt"]) == ("pick", "Play order")
         assert ui.rows().texts() == list(ORDERS)
@@ -162,11 +190,19 @@ def test_menu_lyrics_opens_synced_lyrics(ui, mpd):
     now_playing(ui, mpd, DAWN)
     ui.wait(lambda s: s["lyrics"] == 3, what="lyrics found")
     st = menu(ui, "Lyrics")
-    assert (st["modalk"], st["cvpage"], st["synced"], st["lyrsrc"]) == ("custom", 1, 1, "LRC file")
+    assert (st["modalk"], st["cvpage"], st["synced"], st["lyrsrc"]) == (
+        "custom",
+        1,
+        1,
+        "LRC file",
+    )
     assert st["lyrline"] >= 0
     lines = ui.cmd("lyrics").lines
-    assert [tuple(l.split("\t")) for l in lines[1:]] == [("0", "First light on the hill"), ("1000", "Second line of dawn"),
-                                                         ("2000", "Third line, the end")]
+    assert [tuple(l.split("\t")) for l in lines[1:]] == [
+        ("0", "First light on the hill"),
+        ("1000", "Second line of dawn"),
+        ("2000", "Third line, the end"),
+    ]
     ui.back()
     st = ui.state()
     assert (st["modal"], st["cvpage"]) == (0, -1)
@@ -176,7 +212,9 @@ def test_lyrics_follow_playback(ui, mpd):
     now_playing(ui, mpd, DAWN)
     ui.wait(lambda s: s["lyrics"] == 3, what="lyrics found")
     menu(ui, "Lyrics")
-    assert ui.wait(lambda s: s["lyrline"] >= 1, what="next lyric line")["elapsed"] >= 800
+    assert (
+        ui.wait(lambda s: s["lyrline"] >= 1, what="next lyric line")["elapsed"] >= 800
+    )
     mpd.cmd("pause 1")
     for sec, line in [(2.5, 2), (1.2, 1), (0, 0)]:
         mpd.cmd(f"seek 0 {sec}")
@@ -200,7 +238,8 @@ def test_empty_queue_shows_nothing_playing(ui):
     ui.goto("nowplaying")
     st = ui.state()
     assert (st["title"], st["qlen"]) == ("", 0)
-    assert "Nothing playing" in ui.texts()
+    # Arc mode bends the title letter by letter along the cover circle.
+    assert "Nothing playing" in "".join(ui.texts())
     menu(ui, "Add to playlist…")
     assert ui.wait_toast(st["toastn"])["toast"] == "Song not in library yet"
     assert ui.state()["modal"] == 0
@@ -220,8 +259,16 @@ def test_menu_song_info(ui, mpd):
     st = menu(ui, "Song info")
     assert (st["modalk"], st["modalt"]) == ("info", "Song info")
     info = next(t for t in ui.texts("top") if t.startswith("Title:"))
-    for line in ["Title: Dawn", "Artist: Alpha Band", "Album: First Light", "Date: 2001", "Genre: Rock",
-                 "Format: 44.1 kHz / 16 bit, mono", "Lyrics: synced, LRC file, UTF-8, 3 lines", DAWN]:
+    for line in [
+        "Title: Dawn",
+        "Artist: Alpha Band",
+        "Album: First Light",
+        "Date: 2001",
+        "Genre: Rock",
+        "Format: 44.1 kHz / 16 bit, mono",
+        "Lyrics: synced, LRC file, UTF-8, 3 lines",
+        DAWN,
+    ]:
         assert line in info.split("\n")
 
 
@@ -243,7 +290,15 @@ def test_menu_sleep_timer(stack, ui, mpd, dsys):
     now_playing(ui, mpd, LONG)
     st = menu(ui, "Sleep timer")
     assert (st["modalk"], st["modalt"]) == ("pick", "Sleep timer")
-    assert ui.rows().texts() == ["Off", "15 min", "30 min", "45 min", "1 hour", "1.5 hours", "2 hours"]
+    assert ui.rows().texts() == [
+        "Off",
+        "15 min",
+        "30 min",
+        "45 min",
+        "1 hour",
+        "1.5 hours",
+        "2 hours",
+    ]
     mark = stack.watch.mark()
     ui.tap_row("30 min")
     stack.watch.wait("sleep", lambda kv: kv["left"] == "1800", since=mark)
@@ -292,10 +347,16 @@ def test_rotate_on_cover_seeks(ui, mpd):
     now_playing(ui, mpd, LONG)
     mpd.wait(lambda s: float(s.get("elapsed", 0)) > 0.2, what="playback started")
     ui.rotate(180, 150, 60, -90, 90)
-    ahead = float(mpd.wait(lambda s: float(s["elapsed"]) > 20, what="seek forward")["elapsed"])
+    ahead = float(
+        mpd.wait(lambda s: float(s["elapsed"]) > 20, what="seek forward")["elapsed"]
+    )
     assert 25 <= ahead <= 39.5
     assert ui.wait(lambda s: s["elapsed"] >= 25000)["elapsed"] <= 40000
     ui.rotate(180, 150, 60, 90, -90)
-    back = float(mpd.wait(lambda s: float(s["elapsed"]) < ahead - 15, what="seek back")["elapsed"])
+    back = float(
+        mpd.wait(lambda s: float(s["elapsed"]) < ahead - 15, what="seek back")[
+            "elapsed"
+        ]
+    )
     assert back <= 12
     assert ui.state()["title"] == "Long Song"

@@ -8,7 +8,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define RING 350
+#define ARC_R 171
+#define ARC_SEG 28
+#define ARC_A0 117 /* degrees (0 = east, clockwise): at the prev button */
+#define ARC_A1 63	/* at the next button */
 #define COVER 172
 #define VINYL 180
 #define LABEL 86
@@ -16,8 +19,9 @@
 #define SCRUB_MS_PER_TURN 60000
 
 struct np {
-	lv_obj_t *scr, *ring, *bar, *time, *fmt, *box, *img, *disc, *title, *artist, *play_lbl, *seek_lbl;
+	lv_obj_t *scr, *ring, *prog, *bar, *time, *time_l, *time_r, *fmt, *box, *img, *disc, *title, *artist, *play_lbl, *seek_lbl;
 	lv_obj_t *btn[5];
+	lv_point_precise_t track_pts[ARC_SEG + 1], prog_pts[ARC_SEG + 1];
 	lv_timer_t *anim;
 	int angle, mode;
 	bool scrub;
@@ -32,22 +36,52 @@ static unsigned total_ms(void)
 	return app.mpd.total_ms ? app.mpd.total_ms : app.mpd.cur.duration_ms;
 }
 
+/* Bottom arc segment from the prev button (ARC_A0) through the bottom
+   of the screen to the next button (ARC_A1). A polyline, not lv_arc:
+   lv_arc only sweeps clockwise from its rotation, which would fill
+   this segment right-to-left; the line fills left-to-right as asked. */
+static int arc_fill(struct np *n, lv_point_precise_t *pts, float frac)
+{
+	int cnt = (int)(frac * ARC_SEG + 0.5f);
+
+	(void)n;
+	if (cnt < 1)
+		cnt = 1;
+	for (int i = 0; i <= cnt; i++) {
+		float a = (ARC_A0 + (ARC_A1 - ARC_A0) * frac * (cnt ? (float)i / cnt : 0.0f)) * (float)M_PI / 180.0f;
+
+		pts[i].x = SCR_R + (lv_coord_t)(ARC_R * cosf(a) + 0.5f);
+		pts[i].y = SCR_R + (lv_coord_t)(ARC_R * sinf(a) + 0.5f);
+	}
+	return cnt + 1;
+}
+
+static void arc_set(struct np *n, int permille)
+{
+	lv_line_set_points(n->prog, n->prog_pts, arc_fill(n, n->prog_pts, permille / 1000.0f));
+}
+
 static void update_time(struct np *n)
 {
 	char a[16], b[16];
 	unsigned e = mpd_elapsed_now(), t = total_ms();
+	int permille = t ? (int)((uint64_t)e * 1000 / t) : 0;
 
 	if (n->scrub)
 		return;
 	if (app.mpd.state == PS_STOP || app.mpd.state == PS_UNKNOWN) {
 		lv_label_set_text(n->time, "");
-		lv_arc_set_value(n->ring, 0);
+		lv_label_set_text(n->time_l, "");
+		lv_label_set_text(n->time_r, "");
+		arc_set(n, 0);
 		lv_bar_set_value(n->bar, 0, LV_ANIM_OFF);
 		return;
 	}
 	lv_label_set_text_fmt(n->time, "%s / %s", fmt_time(a, sizeof(a), e), t ? fmt_time(b, sizeof(b), t) : "--:--");
-	lv_arc_set_value(n->ring, t ? (int)((uint64_t)e * 1000 / t) : 0);
-	lv_bar_set_value(n->bar, t ? (int)((uint64_t)e * 1000 / t) : 0, LV_ANIM_OFF);
+	lv_label_set_text_fmt(n->time_l, "%s", fmt_time(a, sizeof(a), e));
+	lv_label_set_text_fmt(n->time_r, "%s", t ? fmt_time(b, sizeof(b), t) : "--:--");
+	arc_set(n, permille);
+	lv_bar_set_value(n->bar, permille, LV_ANIM_OFF);
 }
 
 static const char *rate_bits(char *buf, size_t len)
@@ -120,7 +154,7 @@ static void update_cover(struct np *n)
 		lv_color_t na = np_accent();
 		bool cov = set_get_enum("ui.accent_cover") != 0;
 
-		lv_obj_set_style_arc_color(n->ring, na, LV_PART_INDICATOR);
+		lv_obj_set_style_line_color(n->prog, na, 0);
 		lv_obj_set_style_bg_color(n->bar, na, LV_PART_INDICATOR);
 		for (int i = 0; i < 3; i++) {
 			if (!n->btn[i])
@@ -151,9 +185,11 @@ static void layout_mode(struct np *n)
 	lv_obj_set_hidden(n->box, n->mode == CM_NONE);
 	lv_obj_set_hidden(n->disc, n->mode != CM_VINYL);
 	lv_obj_set_hidden(n->ring, bar);
+	lv_obj_set_hidden(n->prog, bar);
 	lv_obj_set_hidden(n->bar, !bar);
-	if (bar)
-		lv_obj_align(n->bar, LV_ALIGN_CENTER, 0, n->mode == CM_NONE ? 14 : 96);
+	lv_obj_set_hidden(n->time, !bar);
+	lv_obj_set_hidden(n->time_l, bar);
+	lv_obj_set_hidden(n->time_r, bar);
 	if (n->mode == CM_VINYL) {
 		lv_obj_set_size(n->box, LABEL, LABEL);
 		lv_obj_set_style_radius(n->box, LV_RADIUS_CIRCLE, 0);
@@ -163,11 +199,35 @@ static void layout_mode(struct np *n)
 		lv_obj_set_size(n->box, COVER, COVER);
 		lv_obj_set_style_radius(n->box, n->mode == CM_STATIC ? 14 : LV_RADIUS_CIRCLE, 0);
 	}
-	lv_obj_align(n->box, LV_ALIGN_CENTER, 0, bar ? -52 : -30);
-	lv_obj_align(n->disc, LV_ALIGN_CENTER, 0, bar ? -52 : -30);
-	lv_obj_set_width(n->title, n->mode == CM_NONE ? 280 : 250);
-	lv_obj_align(n->title, LV_ALIGN_CENTER, 0, n->mode == CM_NONE ? (bar ? -40 : -30) : (bar ? 48 : 72));
-	lv_obj_align(n->artist, LV_ALIGN_CENTER, 0, n->mode == CM_NONE ? (bar ? -8 : 4) : (bar ? 74 : 98));
+	if (bar) {
+		lv_obj_align(n->bar, LV_ALIGN_CENTER, 0, n->mode == CM_NONE ? 14 : 96);
+		lv_obj_align(n->box, LV_ALIGN_CENTER, 0, -52);
+		lv_obj_align(n->disc, LV_ALIGN_CENTER, 0, -52);
+		lv_obj_set_width(n->title, n->mode == CM_NONE ? 280 : 250);
+		lv_obj_align(n->title, LV_ALIGN_CENTER, 0, n->mode == CM_NONE ? -40 : 48);
+		lv_obj_align(n->artist, LV_ALIGN_CENTER, 0, n->mode == CM_NONE ? -8 : 74);
+		lv_obj_align(n->time, LV_ALIGN_TOP_MID, 0, 26);
+		lv_obj_align(n->fmt, LV_ALIGN_TOP_MID, 0, 46);
+		lv_obj_align(n->btn[0], LV_ALIGN_CENTER, -68, 134);
+		lv_obj_align(n->btn[1], LV_ALIGN_CENTER, 0, 134);
+		lv_obj_align(n->btn[2], LV_ALIGN_CENTER, 68, 134);
+	} else {
+		/* Arc layout: title over the cover inside the same circle,
+		   artist and format line under it, split times at the arc
+		   ends, play lowest, prev/next a little higher. */
+		lv_obj_align(n->box, LV_ALIGN_CENTER, 0, -30);
+		lv_obj_align(n->disc, LV_ALIGN_CENTER, 0, -30);
+		lv_obj_set_width(n->title, 230);
+		lv_obj_align(n->title, LV_ALIGN_TOP_MID, 0, 34);
+		lv_obj_set_width(n->artist, 240);
+		lv_obj_align(n->artist, LV_ALIGN_TOP_MID, 0, 238);
+		lv_obj_align(n->fmt, LV_ALIGN_TOP_MID, 0, 262);
+		lv_obj_align(n->time_l, LV_ALIGN_CENTER, -71, 104);
+		lv_obj_align(n->time_r, LV_ALIGN_CENTER, 71, 104);
+		lv_obj_align(n->btn[0], LV_ALIGN_CENTER, -69, 135);
+		lv_obj_align(n->btn[1], LV_ALIGN_CENTER, 0, 148);
+		lv_obj_align(n->btn[2], LV_ALIGN_CENTER, 69, 135);
+	}
 	n->angle = 0;
 	lv_image_set_rotation(n->img, 0);
 	update_cover(n);
@@ -290,7 +350,8 @@ static void scrub(lv_event_t *e)
 		unsigned delta = n->scrub_target > n->scrub_start ? n->scrub_target - n->scrub_start : n->scrub_start - n->scrub_target;
 		snprintf(b, sizeof(b), "%s%s", n->scrub_target >= n->scrub_start ? ">> +" : "<< -", fmt_time(a, sizeof(a), delta));
 		lv_label_set_text(n->time, b);
-		lv_arc_set_value(n->ring, (int)((uint64_t)n->scrub_target * 1000 / total_ms()));
+		lv_label_set_text_fmt(n->time_l, "%s", fmt_time(a, sizeof(a), n->scrub_target));
+		arc_set(n, (int)((uint64_t)n->scrub_target * 1000 / total_ms()));
 		lv_bar_set_value(n->bar, (int)((uint64_t)n->scrub_target * 1000 / total_ms()), LV_ANIM_OFF);
 	} else if (code == LV_EVENT_RELEASED) {
 		scrub_end(n, true);
@@ -457,23 +518,28 @@ static void on_delete(lv_event_t *e)
 static lv_obj_t *create(void *arg)
 {
 	struct np *n = calloc(1, sizeof(*n));
-	lv_obj_t *row, *b;
+	lv_obj_t *b;
 
 	(void)arg;
 	n->scr = ui_screen("", NULL);
 	lv_obj_set_user_data(n->scr, n);
 
-	n->ring = lv_arc_create(n->scr);
-	lv_obj_set_size(n->ring, RING, RING);
-	lv_obj_center(n->ring);
-	lv_arc_set_rotation(n->ring, 270);
-	lv_arc_set_bg_angles(n->ring, 0, 360);
-	lv_arc_set_range(n->ring, 0, 1000);
-	lv_obj_set_style_arc_width(n->ring, 6, LV_PART_MAIN);
-	lv_obj_set_style_arc_width(n->ring, 6, LV_PART_INDICATOR);
-	lv_obj_set_style_arc_color(n->ring, lv_color_hex(0x2a2a2a), LV_PART_MAIN);
-	lv_obj_set_style_pad_all(n->ring, 3, LV_PART_KNOB);
+	n->ring = lv_line_create(n->scr);
+	lv_obj_set_pos(n->ring, 0, 0);
+	lv_obj_set_size(n->ring, SCR_W, SCR_H);
+	lv_obj_set_style_line_width(n->ring, 6, 0);
+	lv_obj_set_style_line_color(n->ring, lv_color_hex(0x2a2a2a), 0);
 	lv_obj_set_clickable(n->ring, false);
+	arc_fill(n, n->track_pts, 1.0f);
+	lv_line_set_points(n->ring, n->track_pts, ARC_SEG + 1);
+
+	n->prog = lv_line_create(n->scr);
+	lv_obj_set_pos(n->prog, 0, 0);
+	lv_obj_set_size(n->prog, SCR_W, SCR_H);
+	lv_obj_set_style_line_width(n->prog, 6, 0);
+	lv_obj_set_style_line_color(n->prog, app.accent, 0);
+	lv_obj_set_clickable(n->prog, false);
+	arc_set(n, 0);
 
 	n->bar = lv_bar_create(n->scr);
 	lv_obj_set_size(n->bar, 220, 6);
@@ -489,6 +555,10 @@ static lv_obj_t *create(void *arg)
 	n->fmt = ui_label(n->scr, &lv_font_montserrat_14, "");
 	lv_obj_set_style_text_color(n->fmt, lv_color_hex(0x8a8a8a), 0);
 	lv_obj_align(n->fmt, LV_ALIGN_TOP_MID, 0, 46);
+	n->time_l = ui_label(n->scr, app.font.s, "");
+	lv_obj_set_style_text_color(n->time_l, lv_color_hex(0xb0b0b0), 0);
+	n->time_r = ui_label(n->scr, app.font.s, "");
+	lv_obj_set_style_text_color(n->time_r, lv_color_hex(0xb0b0b0), 0);
 
 	n->disc = lv_image_create(n->scr);
 	lv_obj_set_clickable(n->disc, false);
@@ -516,18 +586,11 @@ static lv_obj_t *create(void *arg)
 	lv_label_set_long_mode(n->artist, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
 	lv_obj_set_style_text_color(n->artist, lv_color_hex(0xb0b0b0), 0);
 
-	row = lv_obj_create(n->scr);
-	lv_obj_remove_style_all(row);
-	lv_obj_set_size(row, 210, 64);
-	lv_obj_align(row, LV_ALIGN_BOTTOM_MID, 0, -14);
-	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_scrollable(row, false);
-	n->btn[0] = ui_round_button(row, LV_SYMBOL_PREV, 48, on_ctl, (void *)0);
-	b = ui_round_button(row, LV_SYMBOL_PLAY, 62, on_ctl, (void *)1);
+	n->btn[0] = ui_round_button(n->scr, LV_SYMBOL_PREV, 48, on_ctl, (void *)0);
+	b = ui_round_button(n->scr, LV_SYMBOL_PLAY, 62, on_ctl, (void *)1);
 	n->btn[1] = b;
 	n->play_lbl = lv_obj_get_child(b, 0);
-	n->btn[2] = ui_round_button(row, LV_SYMBOL_NEXT, 48, on_ctl, (void *)2);
+	n->btn[2] = ui_round_button(n->scr, LV_SYMBOL_NEXT, 48, on_ctl, (void *)2);
 
 	b = ui_round_button(n->scr, LV_SYMBOL_LIST, 40, open_queue, n);
 	n->btn[3] = b;

@@ -108,6 +108,7 @@ static void on_wake(int fd, short revents, void *ctx)
 	while (read(fd, buf, sizeof(buf)) > 0)
 		;
 	cover_poll();
+	thumbs_poll();
 	lyrics_poll();
 	plimport_poll();
 }
@@ -222,12 +223,39 @@ lv_color_t accent_color(int idx)
 	return lv_color_hex(accents[idx >= 0 && idx < (int)(sizeof(accents) / sizeof(accents[0])) ? idx : 0]);
 }
 
+static lv_color_t accent_resolved(void)
+{
+	lv_color_t c;
+	int idx = set_get_enum("ui.accent");
+
+	if (idx == ACCENT_COVER && cover_dominant(&c))
+		return c;
+	return accent_color(idx);
+}
+
 void theme_apply(lv_display_t *d)
 {
-	app.accent = accent_color(set_get_enum("ui.accent"));
+	app.accent = accent_resolved();
 	lv_display_set_theme(d, lv_theme_default_init(d, app.accent, lv_palette_main(LV_PALETTE_AMBER), true, app.font.m));
 	lv_obj_set_style_text_color(lv_layer_top(), lv_color_white(), 0);
 	lv_obj_set_style_text_font(lv_layer_top(), app.font.m, 0);
+}
+
+void accent_cover_changed(void)
+{
+	lv_color_t c = accent_resolved();
+
+	if (lv_color_eq(c, app.accent))
+		return;
+	app.accent = c;
+	/* Widgets read app.accent when they are (re)created or refreshed, like
+	   after the ui_restart that a ui.accent change already triggers. One
+	   invalidation makes the new colour visible on the current screen
+	   without rebuilding it. The LVGL theme is not re-created per track:
+	   discfw styles the accent explicitly, and re-init would leak and
+	   flicker for no visible gain. */
+	lv_obj_invalidate(lv_screen_active());
+	lv_obj_invalidate(lv_layer_top());
 }
 
 static volatile sig_atomic_t terminate;
@@ -288,6 +316,7 @@ int main(int argc, char **argv)
 	hid_init();
 	state_load();
 	cover_init();
+	thumbs_init();
 	lyrics_init();
 	through_init();
 	plimport_init();

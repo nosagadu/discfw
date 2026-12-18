@@ -152,3 +152,7 @@ void dbg_init(void);
 void fonts_init(void);
 void theme_apply(lv_display_t *d);
 lv_color_t accent_color(int idx);
+/* Choice index of "Auto (cover)" in ui.accent: accent follows the current cover. */
+#define ACCENT_COVER 9
+/* Re-resolve the accent after the current cover changed (no-op unless the colour changed). */
+void accent_cover_changed(void);

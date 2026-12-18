@@ -27,6 +27,8 @@ static void refresh(void)
 	lv_label_set_text(play_lbl, app.mpd.state == PS_PLAY ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
 	style_toggle(wifi, set_get_bool("wifi.enabled"));
 	style_toggle(bt, set_get_bool("bt.enabled"));
+	lv_obj_set_style_bg_color(vol, app.accent, LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(bright, app.accent, LV_PART_INDICATOR);
 	lv_obj_set_hidden(chg, !app.sys.powered || set_get_int("battery.limit") >= 100);
 	style_toggle(chg, app.bat.skip);
 	if (!lv_obj_has_state(vol, LV_STATE_PRESSED))

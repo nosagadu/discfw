@@ -101,6 +101,39 @@ lv_obj_t *vlist_row_obj(lv_obj_t *vl, int idx);
 int vlist_row_of(const lv_obj_t *obj);
 bool vlist_is_part(const lv_obj_t *obj);
 
+struct vcell {
+	char text[160], sub[128];
+	char album[256], artist[256];
+};
+
+struct vgrid_ops {
+	int (*count)(void *ctx);
+	void (*cell)(void *ctx, int idx, struct vcell *c);
+	void (*click)(void *ctx, int idx);
+	void (*hold)(void *ctx, int idx);
+};
+
+lv_obj_t *vgrid_create(lv_obj_t *parent, const struct vgrid_ops *ops, void *ctx);
+void vgrid_reload(lv_obj_t *root);
+void vgrid_refresh(lv_obj_t *root);
+void vgrid_scroll_to(lv_obj_t *root, int idx, bool center);
+int vgrid_first(lv_obj_t *root);
+void vgrid_set_empty(lv_obj_t *root, const char *text);
+int vgrid_cell_of(const lv_obj_t *obj);
+bool vgrid_is_part(const lv_obj_t *obj);
+/* Called by thumbs_poll() after a thumbnail lands in the cache. */
+void vgrid_thumbs_ready(void);
+
+void thumbs_init(void);
+void thumbs_poll(void);
+/* Cached album thumbnail. Returns NULL while loading (miss=false) or when
+   the album has no cover (miss=true). A returned descriptor is pinned
+   until thumb_release(). */
+const lv_image_dsc_t *thumb_get(const char *album, const char *artist, bool *miss);
+void thumb_release(const lv_image_dsc_t *dsc);
+/* Queue a thumbnail fetch (disk cache, then folder/embedded art) if needed. */
+void thumbs_request(const char *album, const char *artist);
+
 void shade_drag(int dy, bool released);
 void shade_lift(int dy, bool released);
 bool shade_is_open(void);
@@ -129,6 +162,12 @@ int plimport_busy(void);
 void cover_poll(void);
 void cover_request(const char *uri);
 const lv_image_dsc_t *cover_current(void);
+/* Dominant colour of the current cover (for the "Auto (cover)" accent); false if none. */
+bool cover_dominant(lv_color_t *out);
+/* Decode a cover image to a square ARGB8888 buffer of px pixels (worker threads; NULL on failure). */
+uint8_t *cover_decode_px(const uint8_t *data, size_t len, int px);
+/* Best cover image file in a directory (front/folder/cover...), malloc'ed path or NULL. */
+char *cover_folder_picture(const char *dir);
 const lv_image_dsc_t *cover_placeholder(void);
 const lv_image_dsc_t *vinyl_disc(void);
 const lv_image_dsc_t *vinyl_label(void);

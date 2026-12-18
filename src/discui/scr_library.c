@@ -36,7 +36,7 @@ struct lrow {
 };
 
 struct lib {
-	lv_obj_t *scr, *title, *list;
+	lv_obj_t *scr, *title, *list, *wall;
 	struct frame st[DEPTH];
 	int depth;
 	struct names nm;
@@ -338,6 +338,13 @@ static const char *empty_text(enum view v)
 	}
 }
 
+/* The cover wall replaces the album list when the user picked it
+   (Settings, Library, Albums view); every other view keeps its list. */
+static bool wall_on(struct lib *l)
+{
+	return top(l)->v == V_ALBUMS && !strcmp(set_get("lib.albums_view"), "wall");
+}
+
 static void load(struct lib *l)
 {
 	struct frame *f = top(l);
@@ -392,9 +399,19 @@ static void load(struct lib *l)
 	if (f->v == V_ALBUMS || f->v == V_RECENT || f->v == V_HIRES)
 		for (int i = 0; i < l->al.n; i++)
 			add_row(l, K_ALBUM, i);
-	vlist_set_empty(l->list, empty_text(f->v));
-	vlist_reload(l->list);
-	vlist_scroll_to(l->list, f->first, false);
+	if (wall_on(l)) {
+		lv_obj_set_hidden(l->list, true);
+		lv_obj_set_hidden(l->wall, false);
+		vgrid_set_empty(l->wall, empty_text(f->v));
+		vgrid_reload(l->wall);
+		vgrid_scroll_to(l->wall, f->first, false);
+	} else {
+		lv_obj_set_hidden(l->wall, true);
+		lv_obj_set_hidden(l->list, false);
+		vlist_set_empty(l->list, empty_text(f->v));
+		vlist_reload(l->list);
+		vlist_scroll_to(l->list, f->first, false);
+	}
 }
 
 static int count(void *ctx)
@@ -512,7 +529,7 @@ static void push(struct lib *l, const struct frame *n)
 {
 	if (l->depth == DEPTH)
 		return;
-	top(l)->first = vlist_first(l->list);
+	top(l)->first = wall_on(l) ? vgrid_first(l->wall) : vlist_first(l->list);
 	l->st[l->depth++] = *n;
 	load(l);
 }
@@ -892,6 +909,46 @@ static void title_click(lv_event_t *e)
 	open_menu(l, f->title, false, false, false);
 }
 
+/* Wall view: same albums, same destinations as the K_ALBUM list rows. */
+static int wall_count(void *ctx)
+{
+	return ((struct lib *)ctx)->al.n;
+}
+
+static void wall_cell(void *ctx, int idx, struct vcell *c)
+{
+	struct lib *l = ctx;
+	struct frame *f = top(l);
+	struct album *a = &l->al.v[idx];
+
+	snprintf(c->text, sizeof(c->text), "%s", a->name);
+	album_sub(a, f->by_year ? f->title : NULL, c->sub, sizeof(c->sub));
+	snprintf(c->album, sizeof(c->album), "%s", a->name);
+	snprintf(c->artist, sizeof(c->artist), "%s", a->artist);
+}
+
+static void wall_click(void *ctx, int idx)
+{
+	struct lib *l = ctx;
+	struct frame *f = top(l);
+	struct album *a = &l->al.v[idx];
+
+	push_tracks(l, a->name, a->artist, f->v == V_ALBUMS && !f->year ? f->expr : "");
+}
+
+static void wall_hold(void *ctx, int idx)
+{
+	struct lib *l = ctx;
+	struct frame *f = top(l);
+	struct album *a = &l->al.v[idx];
+
+	menu_reset(a->name);
+	if (album_expr(menu.expr, sizeof(menu.expr), a->name, a->artist, f->v == V_ALBUMS && !f->year ? f->expr : ""))
+		open_menu(l, a->name, false, true, false);
+}
+
+static const struct vgrid_ops wall_ops = { .count = wall_count, .cell = wall_cell, .click = wall_click, .hold = wall_hold };
+
 static const struct vlist_ops ops = { .count = count, .row = row, .click = click, .hold = hold, .letter = letter };
 
 static void on_event(uint32_t evs, void *ctx)
@@ -900,14 +957,14 @@ static void on_event(uint32_t evs, void *ctx)
 
 	if (!(evs & ~EV_SECOND)) {
 		if (app.mpd.updating)
-			vlist_refresh(l->list);
+			wall_on(l) ? vgrid_refresh(l->wall) : vlist_refresh(l->list);
 		return;
 	}
 	if (evs & EV_DB) {
-		top(l)->first = vlist_first(l->list);
+		top(l)->first = wall_on(l) ? vgrid_first(l->wall) : vlist_first(l->list);
 		load(l);
 	} else {
-		vlist_refresh(l->list);
+		wall_on(l) ? vgrid_refresh(l->wall) : vlist_refresh(l->list);
 	}
 }
 
@@ -935,6 +992,10 @@ static lv_obj_t *create(void *arg)
 	l->list = vlist_create(l->scr, &ops, l);
 	lv_obj_set_size(l->list, SCR_W, SCR_H - CONTENT_Y);
 	lv_obj_set_pos(l->list, 0, CONTENT_Y);
+	l->wall = vgrid_create(l->scr, &wall_ops, l);
+	lv_obj_set_size(l->wall, SCR_W, SCR_H - CONTENT_Y);
+	lv_obj_set_pos(l->wall, 0, CONTENT_Y);
+	lv_obj_set_hidden(l->wall, true);
 	l->st[0].v = V_ROOT;
 	snprintf(l->st[0].title, sizeof(l->st[0].title), "Library");
 	l->depth = 1;

@@ -28,12 +28,16 @@ struct entry {
 	uint8_t *buf;
 	lv_image_dsc_t dsc;
 	unsigned age;
+	uint32_t dom;
+	bool dom_ok;
 };
 
 static struct entry cache[CACHE];
 static unsigned age;
 static const lv_image_dsc_t *current;
 static char current_key[1100];
+static uint32_t cur_dom;
+static bool cur_dom_ok;
 
 static pthread_t thread;
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
@@ -41,6 +45,8 @@ static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
 static char *job_uri, *job_dir, *job_key;
 static char *done_key;
 static uint8_t *done_buf;
+static uint32_t done_dom;
+static bool done_dom_ok;
 static bool done;
 static char *mpd_sock;
 
@@ -56,16 +62,16 @@ static void dsc_init(lv_image_dsc_t *d, uint8_t *buf, int w, int h)
 	d->data = buf;
 }
 
-static void resample(const uint8_t *src, int w, int h, int ch, uint8_t *dst)
+static void resample(const uint8_t *src, int w, int h, int ch, uint8_t *dst, int sz)
 {
 	int s = w < h ? w : h, ox = (w - s) / 2, oy = (h - s) / 2;
 
-	for (int y = 0; y < SIZE; y++) {
-		int y0 = oy + y * s / SIZE, y1 = oy + (y + 1) * s / SIZE;
+	for (int y = 0; y < sz; y++) {
+		int y0 = oy + y * s / sz, y1 = oy + (y + 1) * s / sz;
 		if (y1 <= y0)
 			y1 = y0 + 1;
-		for (int x = 0; x < SIZE; x++) {
-			int x0 = ox + x * s / SIZE, x1 = ox + (x + 1) * s / SIZE;
+		for (int x = 0; x < sz; x++) {
+			int x0 = ox + x * s / sz, x1 = ox + (x + 1) * s / sz;
 			unsigned r = 0, g = 0, b = 0, n = 0;
 			if (x1 <= x0)
 				x1 = x0 + 1;
@@ -78,13 +84,71 @@ static void resample(const uint8_t *src, int w, int h, int ch, uint8_t *dst)
 					n++;
 				}
 			}
-			uint8_t *d = dst + ((size_t)y * SIZE + x) * 4;
+			uint8_t *d = dst + ((size_t)y * sz + x) * 4;
 			d[0] = b / n;
 			d[1] = g / n;
 			d[2] = r / n;
 			d[3] = 0xff;
 		}
 	}
+}
+
+/* Dominant accent colour of a decoded SIZE x SIZE ARGB8888 cover buffer
+   (byte order B,G,R,A, see resample). One coarse 4x4x4 histogram pass,
+   run once per decode in the worker thread. Near-black and near-white
+   pixels are ignored and saturated pixels weigh more, so a mostly grey
+   cover still yields its colour cast. The result is clamped so the
+   brightest channel stays readable on the near-black UI. */
+static bool dominant(const uint8_t *px, uint32_t *rgb)
+{
+	unsigned sr[64] = { 0 }, sg[64] = { 0 }, sb[64] = { 0 }, wt[64] = { 0 };
+	int best = -1;
+	unsigned bw = 0, r, g, b, mx;
+
+	for (int y = 0; y < SIZE; y += 2)
+		for (int x = 0; x < SIZE; x += 2) {
+			const uint8_t *p = px + ((size_t)y * SIZE + x) * 4;
+			unsigned bb = p[0], gg = p[1], rr = p[2];
+			unsigned hi = rr > gg ? (rr > bb ? rr : bb) : (gg > bb ? gg : bb);
+			unsigned lo = rr < gg ? (rr < bb ? rr : bb) : (gg < bb ? gg : bb);
+			int bin;
+			unsigned w;
+
+			if (hi < 28 || lo > 205)
+				continue;
+			bin = ((rr >> 6) << 4) | ((gg >> 6) << 2) | (bb >> 6);
+			w = 64 + (hi - lo);
+			sr[bin] += rr * w;
+			sg[bin] += gg * w;
+			sb[bin] += bb * w;
+			wt[bin] += w;
+		}
+	for (int i = 0; i < 64; i++)
+		if (wt[i] > bw) {
+			bw = wt[i];
+			best = i;
+		}
+	if (best < 0)
+		return false;
+	r = sr[best] / wt[best];
+	g = sg[best] / wt[best];
+	b = sb[best] / wt[best];
+	mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+	if (mx) {
+		float s = (mx < 128 ? 140.0f : mx > 232 ? 232.0f : (float)mx) / (float)mx;
+
+		r = (unsigned)(r * s + 0.5f);
+		g = (unsigned)(g * s + 0.5f);
+		b = (unsigned)(b * s + 0.5f);
+		if (r > 255)
+			r = 255;
+		if (g > 255)
+			g = 255;
+		if (b > 255)
+			b = 255;
+	}
+	*rgb = (r << 16) | (g << 8) | b;
+	return true;
 }
 
 struct jerr {
@@ -97,7 +161,7 @@ static void jpeg_fail(j_common_ptr c)
 	longjmp(((struct jerr *)c->err)->jb, 1);
 }
 
-static uint8_t *decode_jpeg(const uint8_t *data, size_t len)
+static uint8_t *decode_jpeg(const uint8_t *data, size_t len, int px)
 {
 	struct jpeg_decompress_struct ci;
 	struct jerr je;
@@ -118,7 +182,7 @@ static uint8_t *decode_jpeg(const uint8_t *data, size_t len)
 	ci.scale_num = 1;
 	ci.scale_denom = 1;
 	unsigned side = ci.image_width < ci.image_height ? ci.image_width : ci.image_height;
-	while (ci.scale_denom < 8 && side / (ci.scale_denom * 2) >= SIZE)
+	while (ci.scale_denom < 8 && side / (ci.scale_denom * 2) >= (unsigned)px)
 		ci.scale_denom *= 2;
 	jpeg_start_decompress(&ci);
 	if ((uint64_t)ci.output_width * ci.output_height > MAX_PIXELS || ci.output_components != 3) {
@@ -131,15 +195,15 @@ static uint8_t *decode_jpeg(const uint8_t *data, size_t len)
 		jpeg_read_scanlines(&ci, &row, 1);
 	}
 	jpeg_finish_decompress(&ci);
-	out = rgb ? malloc(SIZE * SIZE * 4) : NULL;
+	out = rgb ? malloc((size_t)px * px * 4) : NULL;
 	if (out)
-		resample(rgb, ci.output_width, ci.output_height, 3, out);
+		resample(rgb, ci.output_width, ci.output_height, 3, out, px);
 	jpeg_destroy_decompress(&ci);
 	free(rgb);
 	return out;
 }
 
-static uint8_t *decode_png(const uint8_t *data, size_t len)
+static uint8_t *decode_png(const uint8_t *data, size_t len, int px)
 {
 	png_image img = { .version = PNG_IMAGE_VERSION };
 	uint8_t *rgba, *out;
@@ -157,19 +221,19 @@ static uint8_t *decode_png(const uint8_t *data, size_t len)
 		free(rgba);
 		return NULL;
 	}
-	out = malloc(SIZE * SIZE * 4);
+	out = malloc((size_t)px * px * 4);
 	if (out)
-		resample(rgba, img.width, img.height, 4, out);
+		resample(rgba, img.width, img.height, 4, out, px);
 	free(rgba);
 	return out;
 }
 
-static uint8_t *decode(const uint8_t *data, size_t len)
+static uint8_t *decode(const uint8_t *data, size_t len, int px)
 {
 	if (len > 3 && data[0] == 0xff && data[1] == 0xd8)
-		return decode_jpeg(data, len);
+		return decode_jpeg(data, len, px);
 	if (len > 8 && !memcmp(data, "\x89PNG", 4))
-		return decode_png(data, len);
+		return decode_png(data, len, px);
 	return NULL;
 }
 
@@ -309,7 +373,7 @@ static void *worker(void *arg)
 			if (out)
 				memcpy(out, last_buf, SIZE * SIZE * 4);
 		} else if (img && (data = read_file(img, &len))) {
-			out = decode(data, len);
+			out = decode(data, len, SIZE);
 			free(data);
 			if (out) {
 				free(last_img);
@@ -321,12 +385,13 @@ static void *worker(void *arg)
 			}
 		}
 		if (!out && uri && (data = embedded(&c, uri, &len))) {
-			out = decode(data, len);
+			out = decode(data, len, SIZE);
 			free(data);
 		}
 		free(img);
 		free(uri);
 		free(dir);
+		done_dom_ok = out && dominant(out, &done_dom);
 		pthread_mutex_lock(&mu);
 		free(done_key);
 		free(done_buf);
@@ -354,10 +419,18 @@ static void set_current(const lv_image_dsc_t *d)
 	if (current == d)
 		return;
 	current = d;
+	cur_dom = 0;
+	cur_dom_ok = false;
+	for (int i = 0; i < CACHE; i++)
+		if (&cache[i].dsc == d && cache[i].dom_ok) {
+			cur_dom = cache[i].dom;
+			cur_dom_ok = true;
+		}
+	accent_cover_changed();
 	app_notify(EV_COVER);
 }
 
-static void insert(const char *key, uint8_t *buf)
+static void insert(const char *key, uint8_t *buf, uint32_t dom, bool dom_ok)
 {
 	struct entry *victim = NULL;
 
@@ -372,6 +445,8 @@ static void insert(const char *key, uint8_t *buf)
 	victim->key = strdup(key);
 	victim->buf = buf;
 	victim->age = ++age;
+	victim->dom = dom;
+	victim->dom_ok = dom_ok;
 	dsc_init(&victim->dsc, buf, SIZE, SIZE);
 	if (!strcmp(key, current_key))
 		set_current(&victim->dsc);
@@ -381,6 +456,8 @@ void cover_poll(void)
 {
 	char *key;
 	uint8_t *buf;
+	uint32_t dom;
+	bool dom_ok;
 
 	pthread_mutex_lock(&mu);
 	if (!done) {
@@ -389,12 +466,14 @@ void cover_poll(void)
 	}
 	key = done_key;
 	buf = done_buf;
+	dom = done_dom;
+	dom_ok = done_dom_ok;
 	done_key = NULL;
 	done_buf = NULL;
 	done = false;
 	pthread_mutex_unlock(&mu);
 	if (buf)
-		insert(key, buf);
+		insert(key, buf, dom, dom_ok);
 	else if (key && !strcmp(key, current_key))
 		set_current(NULL);
 	free(key);
@@ -431,6 +510,30 @@ void cover_request(const char *uri)
 const lv_image_dsc_t *cover_current(void)
 {
 	return current;
+}
+
+uint8_t *cover_decode_px(const uint8_t *data, size_t len, int px)
+{
+	return decode(data, len, px);
+}
+
+char *cover_folder_picture(const char *dir)
+{
+	char *copy = strdup(dir), *out;
+
+	if (!copy)
+		return NULL;
+	out = folder_image(copy);
+	free(copy);
+	return out;
+}
+
+bool cover_dominant(lv_color_t *out)
+{
+	if (!cur_dom_ok)
+		return false;
+	*out = lv_color_hex(cur_dom);
+	return true;
 }
 
 static uint32_t argb(float a, float r, float g, float b)

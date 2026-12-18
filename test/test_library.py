@@ -11,8 +11,19 @@ from harness.util import until
 pytestmark = pytest.mark.ui
 
 
-ROOT = ["Search…", "Artists", "Albums", "Songs", "Genres", "Composers", "Years", "Recently added", "Hi-res", "",
-        "Scan for changes"]
+ROOT = [
+    "Search…",
+    "Artists",
+    "Albums",
+    "Songs",
+    "Genres",
+    "Composers",
+    "Years",
+    "Recently added",
+    "Hi-res",
+    "",
+    "Scan for changes",
+]
 VIEW_MENU = ["Play", "Shuffle", "Add to queue", "Add to playlist…"]
 ONCE = pytest.mark.stack(settings={"play.order": "once"})
 
@@ -96,7 +107,10 @@ def test_root_rows(ui, mpd):
     assert rows[-1].sub == f"{mpd.dict('stats')['songs']} songs"
 
 
-@pytest.mark.parametrize("label, tag", [("Artists", "albumartist"), ("Genres", "genre"), ("Composers", "composer")])
+@pytest.mark.parametrize(
+    "label, tag",
+    [("Artists", "albumartist"), ("Genres", "genre"), ("Composers", "composer")],
+)
 def test_tag_view_lists_mpd_values(ui, mpd, label, tag):
     library(ui, label)
     assert view(ui) == (label, 2)
@@ -134,24 +148,66 @@ def test_albums_view_lists_album_artist_pairs(ui, mpd):
     assert mixed == ["Alpha Band · 2020", "Beta Duo · 2020", "Gamma Solo · 2020"]
 
 
+@pytest.mark.stack(settings={"lib.albums_view": "wall"})
+def test_albums_wall_opens_the_tapped_album(ui, mpd):
+    library(ui, "Albums")
+    assert view(ui) == ("Albums", 2)
+    want = {name for name, _artist in albums(mpd)}
+
+    def find_cell():
+        # Grid cells are not dbg targets (like vlist rows), so find a
+        # visible cell label in the tree dump and tap its centre.
+        for line in ui.dump():
+            if " invisible" in line.split(" text=")[0] or " text=" not in line:
+                continue
+            m = re.match(r"\s*label (\d+),(\d+) (\d+)x(\d+) text=(.+)", line)
+            if m and m.group(5) in want:
+                return (
+                    int(m.group(1)) + int(m.group(3)) // 2,
+                    int(m.group(2)) + int(m.group(4)) // 2,
+                    m.group(5),
+                )
+        return None
+
+    x, y, name = until(find_cell, "an album cell on the wall")
+    ui.tap(x, y)
+    assert view(ui) == (name, 3)
+    assert texts(ui), "track list behind the tapped album is empty"
+    ui.back()
+    assert view(ui) == ("Albums", 2)
+
+
 def test_years_view_counts_albums_per_year(ui, mpd):
     per_year = {}
     for y in albums(mpd).values():
         if y:
             per_year[y] = per_year.get(y, 0) + 1
     library(ui, "Years")
-    want = [(str(y), f"{n} album{'s' if n != 1 else ''}") for y, n in sorted(per_year.items(), reverse=True)]
+    want = [
+        (str(y), f"{n} album{'s' if n != 1 else ''}")
+        for y, n in sorted(per_year.items(), reverse=True)
+    ]
     assert [(r.text, r.right) for r in ui.rows().items] == want
-    assert {"1999", "2001", "2005", "2010", "2015", "2018", "2020", "2021"} <= {w[0] for w in want}
+    assert {"1999", "2001", "2005", "2010", "2015", "2018", "2020", "2021"} <= {
+        w[0] for w in want
+    }
     ui.tap_row("2020")
     assert view(ui) == ("2020", 3)
-    assert [(r.text, r.sub) for r in ui.rows().items] == [("Mixed Bag", "Alpha Band · 2020"),
-                                                          ("Mixed Bag", "Beta Duo · 2020"),
-                                                          ("Mixed Bag", "Gamma Solo · 2020")]
+    assert [(r.text, r.sub) for r in ui.rows().items] == [
+        ("Mixed Bag", "Alpha Band · 2020"),
+        ("Mixed Bag", "Beta Duo · 2020"),
+        ("Mixed Bag", "Gamma Solo · 2020"),
+    ]
 
 
 def test_hires_lists_the_96k_album(ui, mpd):
-    hires = sorted({r["Album"] for r in songs(mpd) if r.get("Album") and int(r.get("Format", "0").split(":")[0]) > 48000})
+    hires = sorted(
+        {
+            r["Album"]
+            for r in songs(mpd)
+            if r.get("Album") and int(r.get("Format", "0").split(":")[0]) > 48000
+        }
+    )
     assert hires == ["Studio Master"]
     library(ui, "Hi-res")
     assert texts(ui) == hires
@@ -210,7 +266,9 @@ def sections(ui):
 def test_search_shows_artists_albums_and_songs(ui, mpd):
     recs = songs(mpd)
     want = {
-        "Artists": sorted({album_artist(r) for r in recs if "a" in album_artist(r).lower()}),
+        "Artists": sorted(
+            {album_artist(r) for r in recs if "a" in album_artist(r).lower()}
+        ),
         "Albums": sorted(a for a, _ in albums(mpd) if "a" in a.lower()),
         "Songs": sorted(r["Title"] for r in recs if "a" in r.get("Title", "").lower()),
     }
@@ -243,8 +301,11 @@ def test_search_with_no_match(ui):
 def test_artist_albums_tracks_and_back(ui):
     library(ui, "Artists", "Alpha Band")
     assert view(ui) == ("Alpha Band", 3)
-    assert [(r.text, r.sub) for r in ui.rows().items] == [("First Light", "2001"), ("Second Wind", "2005"),
-                                                          ("Mixed Bag", "2020")]
+    assert [(r.text, r.sub) for r in ui.rows().items] == [
+        ("First Light", "2001"),
+        ("Second Wind", "2005"),
+        ("Mixed Bag", "2020"),
+    ]
     ui.tap_row("First Light")
     assert view(ui) == ("First Light", 4)
     assert texts(ui) == ["1. Dawn", "2. Morning Road", "3. High Noon", "4. Dusk"]
@@ -257,8 +318,13 @@ def test_artist_albums_tracks_and_back(ui):
 
 def test_album_with_discs_shows_disc_headers(ui):
     library(ui, "Albums", "Twin Peaks")
-    assert songs_and_headers(ui) == [("Disc 1", True), ("1. Left", False), ("2. Right", False), ("Disc 2", True),
-                                     ("3. Center", False)]
+    assert songs_and_headers(ui) == [
+        ("Disc 1", True),
+        ("1. Left", False),
+        ("2. Right", False),
+        ("Disc 2", True),
+        ("3. Center", False),
+    ]
 
 
 @ONCE
@@ -266,8 +332,10 @@ def test_tap_track_plays_album_from_it(ui, mpd):
     library(ui, "Albums", "First Light")
     ui.tap_row("3. High Noon")
     assert ui.state()["nav"] == "home>library>nowplaying"
-    assert mpd.queue_files() == [f"Alpha Band/First Light/0{i}.flac" for i in
-                                 ("1 Dawn", "2 Morning Road", "3 High Noon", "4 Dusk")]
+    assert mpd.queue_files() == [
+        f"Alpha Band/First Light/0{i}.flac"
+        for i in ("1 Dawn", "2 Morning Road", "3 High Noon", "4 Dusk")
+    ]
     assert mpd.current()["Title"] == "High Noon"
 
 
@@ -275,7 +343,10 @@ def test_tap_playing_track_continues(ui, mpd):
     library(ui, "Albums", "Long")
     ui.tap_row("1. Long Song")
     ui.wait_nav("nowplaying")
-    st = mpd.wait(lambda s: s["state"] == "play" and float(s.get("elapsed", 0)) > 1.0, what="1 s played")
+    st = mpd.wait(
+        lambda s: s["state"] == "play" and float(s.get("elapsed", 0)) > 1.0,
+        what="1 s played",
+    )
     ui.back()
     assert [r.text for r in ui.rows().items if r.active] == ["1. Long Song"]
     ui.tap_row("1. Long Song")
@@ -328,14 +399,20 @@ def test_album_hold_open_folder(stack, ui):
     assert texts(ui) == [*VIEW_MENU, "Open folder"]
     ui.tap_row("Open folder")
     st = ui.state()
-    assert (st["nav"], st["view"]) == ("home>folders", f"{stack.music}/Alpha Band/First Light")
+    assert (st["nav"], st["view"]) == (
+        "home>folders",
+        f"{stack.music}/Alpha Band/First Light",
+    )
 
 
 def test_song_hold_menu_go_to_album_and_open_folder(stack, ui, mpd):
     library(ui, "Songs")
     ui.hold_row("Dawn")
     st = ui.state()
-    assert (st["modalt"], texts(ui)) == ("Dawn", ["Add to queue", "Add to playlist…", "Open folder", "Go to album"])
+    assert (st["modalt"], texts(ui)) == (
+        "Dawn",
+        ["Add to queue", "Add to playlist…", "Open folder", "Go to album"],
+    )
     ui.tap_row("Go to album")
     assert view(ui) == ("First Light", 3)
     assert texts(ui)[0] == "1. Dawn"
@@ -346,7 +423,10 @@ def test_song_hold_menu_go_to_album_and_open_folder(stack, ui, mpd):
     ui.hold_row("2. Morning Road")
     ui.tap_row("Open folder")
     st = ui.state()
-    assert (st["nav"], st["view"]) == ("home>folders", f"{stack.music}/Alpha Band/First Light")
+    assert (st["nav"], st["view"]) == (
+        "home>folders",
+        f"{stack.music}/Alpha Band/First Light",
+    )
 
 
 def test_add_album_to_new_playlist(ui, mpd):
@@ -359,15 +439,19 @@ def test_add_album_to_new_playlist(ui, mpd):
     assert ui.state()["modalk"] == "text"
     ui.type("Jazz Night")
     assert ui.wait_toast(st["toastn"])["toast"] == 'Added 3 to "Jazz Night"'
-    assert mpd.playlist("Jazz Night") == [f"Beta Duo/Twin Peaks/0{i}.ogg" for i in ("1 Left", "2 Right", "3 Center")]
+    assert mpd.playlist("Jazz Night") == [
+        f"Beta Duo/Twin Peaks/0{i}.ogg" for i in ("1 Left", "2 Right", "3 Center")
+    ]
 
 
 def test_albums_subview_title_menu_plays_the_view(ui, mpd):
     rock = find(mpd, '(Genre == \\"Rock\\")')
     library(ui, "Genres", "Rock")
     assert view(ui) == ("Rock", 3)
-    assert [(r.text, r.sub) for r in ui.rows().items] == [("First Light", "Alpha Band · 2001"),
-                                                          ("Second Wind", "Alpha Band · 2005")]
+    assert [(r.text, r.sub) for r in ui.rows().items] == [
+        ("First Light", "Alpha Band · 2001"),
+        ("Second Wind", "Alpha Band · 2005"),
+    ]
     title_tap(ui)
     st = ui.state()
     assert (st["modalk"], st["modalt"], texts(ui)) == ("menu", "Rock", VIEW_MENU)
@@ -384,7 +468,9 @@ def test_tracks_title_menu_adds_album(ui, mpd):
     assert (st["modalt"], texts(ui)) == ("Second Wind", [*VIEW_MENU, "Open folder"])
     ui.tap_row("Add to queue")
     assert ui.wait_toast(st["toastn"])["toast"] == "Added 3 to queue"
-    assert mpd.queue_files() == [f"Alpha Band/Second Wind/0{i}.mp3" for i in ("1 Gust", "2 Breeze", "3 Gale")]
+    assert mpd.queue_files() == [
+        f"Alpha Band/Second Wind/0{i}.mp3" for i in ("1 Gust", "2 Breeze", "3 Gale")
+    ]
 
 
 def test_list_view_titles_have_no_menu(ui):
@@ -411,7 +497,9 @@ def test_hold_root_rows_menus(ui, mpd):
 @pytest.mark.stack(copy_music=True)
 def test_scan_for_changes_starts_an_update(stack, ui, mpd):
     os.makedirs(f"{stack.music}/New Band")
-    shutil.copy(f"{stack.music}/Long/Long Song.flac", f"{stack.music}/New Band/Fresh.flac")
+    shutil.copy(
+        f"{stack.music}/Long/Long Song.flac", f"{stack.music}/New Band/Fresh.flac"
+    )
     library(ui)
     watch = idle_on(stack, "update")
     n = ui.state()["toastn"]

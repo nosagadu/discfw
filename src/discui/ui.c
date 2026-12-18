@@ -19,6 +19,7 @@
 
 struct modal {
 	lv_obj_t *root;
+	lv_obj_t *sheet;
 	const char *kind;
 	char title[128];
 	void (*on_close)(struct modal *m, int result);
@@ -392,12 +393,101 @@ static void menu_click(void *ctx, int idx)
 
 static const struct vlist_ops menu_ops = { .count = menu_count, .row = menu_row, .click = menu_click };
 
+/* Menus and pickers open as a sheet over a dimmed scrim, like Disco's
+   bottom sheets: the sheet slides up from the bottom edge, tapping the
+   scrim above it (or Back) closes it with no result. The modal stack,
+   back handling and close callbacks are unchanged, so navigation and
+   screen-off behaviour stay exactly as with full-screen menus. Only
+   the open animation is skipped on the host build, where the test
+   harness taps rows as soon as the UI reports idle. */
+#define SHEET_HEAD 48
+#define SHEET_TAIL 8
+
+static void sheet_set_y(void *obj, int32_t v)
+{
+	lv_obj_set_y(obj, v);
+}
+
+static void sheet_tap_outside(lv_event_t *e)
+{
+	struct modal *m;
+
+	/* Ignore clicks that started on the sheet or a row: those target a
+	   child, and the row handler may already have finished (and freed)
+	   this modal, so check the target before touching it. */
+	if (lv_event_get_target_obj(e) != lv_event_get_current_target_obj(e))
+		return;
+	m = lv_event_get_user_data(e);
+	modal_finish(m, -1);
+}
+
+static struct modal *sheet_new(const char *kind, const char *title, int height)
+{
+	struct modal *m = calloc(1, sizeof(*m));
+	lv_obj_t *t;
+
+	m->kind = kind;
+	snprintf(m->title, sizeof(m->title), "%s", title ? title : "");
+	m->root = lv_obj_create(lv_layer_top());
+	lv_obj_remove_style_all(m->root);
+	lv_obj_set_size(m->root, SCR_W, SCR_H);
+	lv_obj_set_style_bg_color(m->root, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(m->root, LV_OPA_60, 0);
+	lv_obj_set_scrollable(m->root, false);
+	lv_obj_add_event_cb(m->root, sheet_tap_outside, LV_EVENT_CLICKED, m);
+	m->sheet = lv_obj_create(m->root);
+	lv_obj_remove_style_all(m->sheet);
+	lv_obj_set_size(m->sheet, SCR_W, height);
+	lv_obj_set_style_bg_color(m->sheet, lv_color_hex(0x161616), 0);
+	lv_obj_set_style_bg_opa(m->sheet, LV_OPA_COVER, 0);
+	lv_obj_set_style_radius(m->sheet, 24, 0);
+	lv_obj_set_style_clip_corner(m->sheet, true, 0);
+	lv_obj_set_scrollable(m->sheet, false);
+	lv_obj_set_pos(m->sheet, 0, SCR_H);
+	if (title && *title) {
+		t = ui_label(m->sheet, app.font.title, title);
+		lv_obj_set_size(t, 220, lv_font_get_line_height(app.font.title));
+		lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+		lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+		lv_obj_set_style_text_color(t, app.accent, 0);
+		lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 12);
+	}
+	if (n_modals < MAX_MODALS)
+		modals[n_modals++] = m;
+	return m;
+}
+
+static void sheet_slide_in(struct modal *m, int height)
+{
+	lv_anim_t a;
+	int32_t end = SCR_H - height;
+
+	if (app.host) {
+		lv_obj_set_y(m->sheet, end);
+		return;
+	}
+	lv_anim_init(&a);
+	lv_anim_set_exec_cb(&a, sheet_set_y);
+	lv_anim_set_var(&a, m->sheet);
+	lv_anim_set_values(&a, SCR_H, end);
+	lv_anim_set_duration(&a, 180);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+	lv_anim_start(&a);
+}
+
 static void open_menu(const char *title, const char *const *items, const lv_color_t *swatches, int n, int selected, ui_pick_cb cb,
 		      void *ctx)
 {
-	struct modal *m = modal_new(selected >= 0 ? "pick" : "menu", title);
+	int rows = n < 6 ? n : 6, h;
+	struct modal *m;
 	lv_obj_t *list;
 
+	if (rows < 1)
+		rows = 1;
+	h = SHEET_HEAD + rows * ROW_PITCH + SHEET_TAIL;
+	if (h > SCR_H * 5 / 6)
+		h = SCR_H * 5 / 6;
+	m = sheet_new(selected >= 0 ? "pick" : "menu", title, h);
 	m->cb = cb;
 	m->ctx = ctx;
 	m->val = selected;
@@ -410,12 +500,13 @@ static void open_menu(const char *title, const char *const *items, const lv_colo
 		m->swatches = malloc(n * sizeof(*swatches));
 		memcpy(m->swatches, swatches, n * sizeof(*swatches));
 	}
-	list = vlist_create(m->root, &menu_ops, m);
-	lv_obj_set_size(list, SCR_W, SCR_H - CONTENT_Y);
-	lv_obj_set_pos(list, 0, CONTENT_Y);
+	list = vlist_create(m->sheet, &menu_ops, m);
+	lv_obj_set_size(list, SCR_W, h - SHEET_HEAD - SHEET_TAIL);
+	lv_obj_set_pos(list, 0, SHEET_HEAD);
 	vlist_reload(list);
 	if (selected > 3)
 		vlist_scroll_to(list, selected, true);
+	sheet_slide_in(m, h);
 }
 
 void ui_menu(const char *title, const char *const *items, int n, ui_pick_cb cb, void *ctx)

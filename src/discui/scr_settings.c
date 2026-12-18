@@ -764,7 +764,7 @@ static void edit_setting(const struct set_def *d)
 		if (!strcmp(d->key, "ui.accent")) {
 			swatches = calloc(n, sizeof(*swatches));
 			for (int i = 0; i < n; i++)
-				swatches[i] = accent_color(i);
+				swatches[i] = i == ACCENT_COVER ? app.accent : accent_color(i);
 		}
 		ui_pick_swatches(d->label, (const char *const *)labels, swatches, n, set_get_enum(d->key), enum_picked, (void *)d);
 		for (int i = 0; i < n; i++)

@@ -434,6 +434,7 @@ static void load(struct lib *l)
 			add_row(l, K_ALBUM, i);
 	switch (albums_widget(l)) {
 	case 1:
+		lv_obj_align(l->title, LV_ALIGN_TOP_MID, 0, HEADER_Y);
 		lv_obj_set_hidden(l->list, true);
 		lv_obj_set_hidden(l->wall, false);
 		lv_obj_set_hidden(l->flow, true);
@@ -442,6 +443,9 @@ static void load(struct lib *l)
 		vgrid_scroll_to(l->wall, f->first, false);
 		break;
 	case 2:
+		/* Coverflow sits higher: drop the header a little so it does
+		   not crowd the status row at the round screen's top edge. */
+		lv_obj_align(l->title, LV_ALIGN_TOP_MID, 0, HEADER_Y + 8);
 		lv_obj_set_hidden(l->list, true);
 		lv_obj_set_hidden(l->wall, true);
 		lv_obj_set_hidden(l->flow, false);
@@ -450,6 +454,7 @@ static void load(struct lib *l)
 		cflow_scroll_to(l->flow, f->first, false);
 		break;
 	default:
+		lv_obj_align(l->title, LV_ALIGN_TOP_MID, 0, HEADER_Y);
 		lv_obj_set_hidden(l->wall, true);
 		lv_obj_set_hidden(l->flow, true);
 		lv_obj_set_hidden(l->list, false);

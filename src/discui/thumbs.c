@@ -3,10 +3,11 @@
 
 #include <disc/conn.h>
 #include <disc/paths.h>
-#include <disc/text.h>
 #include <dirent.h>
 #include <pthread.h>
+#include <setjmp.h>
 #include <stdio.h>
+#include <jpeglib.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -14,9 +15,10 @@
 
 /* Album cover thumbnails for the library wall view.
  *
- * One worker thread resolves covers off the UI thread, in this order:
- * the on-disk raw cache (data dir "thumbs", capped), the best folder
- * picture, then embedded art via MPD. Albums with no cover get an empty
+ * Disk hits are served synchronously from thumb_get(); one worker
+ * thread resolves the rest, in this order: the on-disk JPEG cache
+ * (data dir "thumbs", capped), the best folder picture, then embedded
+ * art via MPD. Albums with no cover get an empty
  * cache file so scrolling past them stays free. RAM holds a small LRU
  * of decoded tiles; entries handed to a widget stay pinned (refcounted)
  * until released, so eviction can never free a displayed image.
@@ -27,7 +29,8 @@
 
 #define THUMB_PX 132
 #define RAM_N 48
-#define DISK_MAX 1500
+#define DISK_MAX 2000
+#define DISK_MAX_BYTES (32 << 20)
 #define JOBS 24
 #define MAX_FILE (12 << 20)
 #define CHUNK (1 << 20)
@@ -98,6 +101,7 @@ static void dsc_init(lv_image_dsc_t *d, uint8_t *buf, int w, int h)
 struct dent {
 	char *name;
 	time_t mt;
+	off_t size;
 };
 
 static int cmp_dent(const void *a, const void *b)
@@ -107,11 +111,14 @@ static int cmp_dent(const void *a, const void *b)
 	return x < y ? -1 : x > y;
 }
 
-/* Keep the disk cache bounded: drop the oldest tiles past DISK_MAX. */
+/* Keep the disk cache bounded: drop oldest tiles past DISK_MAX files
+   or DISK_MAX_BYTES total. /usr/data is a small partition that also
+   holds settings, so the byte cap matters more than the count. */
 static void sweep(void)
 {
 	struct dent *v = NULL;
 	int n = 0, cap = 0;
+	off_t total = 0;
 	DIR *d = opendir(thumbs_dir());
 	struct dirent *e;
 	char full[512];
@@ -135,14 +142,17 @@ static void sweep(void)
 		}
 		v[n].name = strdup(e->d_name);
 		v[n].mt = st.st_mtime;
+		v[n].size = st.st_size;
+		total += st.st_size;
 		n++;
 	}
 	closedir(d);
-	if (v && n > DISK_MAX) {
+	if (v && (n > DISK_MAX || total > DISK_MAX_BYTES)) {
 		qsort(v, n, sizeof(*v), cmp_dent);
-		for (int i = 0; i < n - DISK_MAX; i++) {
+		for (int i = 0; i < n && (n - i > DISK_MAX || total > DISK_MAX_BYTES); i++) {
 			snprintf(full, sizeof(full), "%s/%s", thumbs_dir(), v[i].name);
-			unlink(full);
+			if (!unlink(full))
+				total -= v[i].size;
 		}
 	}
 	for (int i = 0; i < n; i++)
@@ -150,37 +160,90 @@ static void sweep(void)
 	free(v);
 }
 
-static void write_disk(uint32_t hash, const uint8_t *buf, size_t len)
-{
-	char path[512];
-	FILE *f;
+struct jerr {
+	struct jpeg_error_mgr pub;
+	jmp_buf jb;
+};
 
-	disk_path(hash, path, sizeof(path));
-	f = fopen(path, "wb");
-	if (!f)
-		return;
-	if (len)
-		fwrite(buf, 1, len, f);
-	fclose(f);
-	if (len)
-		sweep();
+static void jpeg_fail(j_common_ptr c)
+{
+	longjmp(((struct jerr *)c->err)->jb, 1);
 }
 
-static uint8_t *read_raw(const char *path)
+/* JPEG-encode a decoded THUMB_PX buffer (bytes B,G,R,A) for the disk
+   cache: ~13 KB instead of the 69 KB raw tile, which matters on the
+   67 MB /usr/data partition. Returns malloc'ed bytes or NULL. */
+static uint8_t *encode_jpeg(const uint8_t *argb, size_t *len)
 {
-	FILE *f = fopen(path, "rb");
-	uint8_t *buf = NULL;
-	size_t want = (size_t)THUMB_PX * THUMB_PX * 4;
+	struct jpeg_compress_struct ci;
+	struct jerr je;
+	unsigned char *out = NULL;
+	unsigned long outlen = 0;
+	uint8_t *rgb;
 
-	if (f) {
-		buf = malloc(want);
-		if (buf && fread(buf, 1, want, f) != want) {
-			free(buf);
-			buf = NULL;
-		}
-		fclose(f);
+	rgb = malloc((size_t)THUMB_PX * THUMB_PX * 3);
+	if (!rgb)
+		return NULL;
+	for (int i = 0; i < THUMB_PX * THUMB_PX; i++) {
+		rgb[i * 3 + 0] = argb[i * 4 + 2];
+		rgb[i * 3 + 1] = argb[i * 4 + 1];
+		rgb[i * 3 + 2] = argb[i * 4 + 0];
 	}
-	return buf;
+	ci.err = jpeg_std_error(&je.pub);
+	je.pub.error_exit = jpeg_fail;
+	if (setjmp(je.jb)) {
+		jpeg_destroy_compress(&ci);
+		free(rgb);
+		free(out);
+		return NULL;
+	}
+	jpeg_create_compress(&ci);
+	jpeg_mem_dest(&ci, &out, &outlen);
+	ci.image_width = THUMB_PX;
+	ci.image_height = THUMB_PX;
+	ci.input_components = 3;
+	ci.in_color_space = JCS_RGB;
+	jpeg_set_defaults(&ci);
+	jpeg_set_quality(&ci, 82, TRUE);
+	jpeg_start_compress(&ci, TRUE);
+	while (ci.next_scanline < ci.image_height) {
+		JSAMPROW row = rgb + (size_t)ci.next_scanline * THUMB_PX * 3;
+
+		jpeg_write_scanlines(&ci, &row, 1);
+	}
+	jpeg_finish_compress(&ci);
+	jpeg_destroy_compress(&ci);
+	free(rgb);
+	*len = outlen;
+	return out;
+}
+
+static void write_disk(uint32_t hash, const uint8_t *buf, size_t len)
+{
+	static unsigned writes;
+	char path[512];
+	FILE *f;
+	uint8_t *enc = NULL;
+	size_t enc_len = 0;
+
+	disk_path(hash, path, sizeof(path));
+	if (len) {
+		enc = encode_jpeg(buf, &enc_len);
+		if (!enc)
+			return;
+	}
+	f = fopen(path, "wb");
+	if (!f) {
+		free(enc);
+		return;
+	}
+	if (enc_len)
+		fwrite(enc, 1, enc_len, f);
+	fclose(f);
+	free(enc);
+	/* Sweeping stats every cached file; do it occasionally, not per write. */
+	if (len && ++writes % 32 == 0)
+		sweep();
 }
 
 static uint8_t *read_file(const char *path, size_t *len)
@@ -215,48 +278,54 @@ static struct mpd_connection *conn_ensure(struct mpd_connection *c)
 	return c;
 }
 
-/* First song (hence cover) of an album, by MPD expression search. */
-static char *find_uri(struct mpd_connection **cp, const char *album, const char *artist)
+/* Songs of an album via tag constraints (raw values, no expression
+   quoting to get wrong for names with quotes or apostrophes). With
+   artist == NULL, matches on album alone. Collects up to max URIs. */
+static int search_collect(struct mpd_connection **cp, const char *album, const char *artist, char **uris, int max)
 {
-	char a[600], b[600], expr[1250], *uri = NULL;
-	struct mpd_song *s;
 	struct mpd_connection *c;
+	struct mpd_song *s;
+	int n = 0;
 
-	if (!filter_quote(a, sizeof(a), album))
-		return NULL;
-	if (artist[0]) {
-		if (!filter_quote(b, sizeof(b), artist))
-			return NULL;
-		snprintf(expr, sizeof(expr), "((Album == %s) AND (AlbumArtist == %s))", a, b);
-	} else {
-		/* No artist tag: an AlbumArtist == "" constraint matches nothing. */
-		snprintf(expr, sizeof(expr), "(Album == %s)", a);
-	}
 	*cp = conn_ensure(*cp);
 	c = *cp;
 	if (!c)
-		return NULL;
-	if (!mpd_search_db_songs(c, false) || !mpd_search_add_expression(c, expr) || !mpd_search_add_window(c, 0, 1) ||
-	    !mpd_search_commit(c)) {
-		mpd_connection_clear_error(c);
-		return NULL;
+		return 0;
+	if (!mpd_search_db_songs(c, true) || !mpd_search_add_tag_constraint(c, MPD_OPERATOR_DEFAULT, MPD_TAG_ALBUM, album) ||
+	    (artist && artist[0] &&
+	     !mpd_search_add_tag_constraint(c, MPD_OPERATOR_DEFAULT, MPD_TAG_ALBUM_ARTIST, artist)) ||
+	    !mpd_search_add_window(c, 0, max) || !mpd_search_commit(c)) {
+		mpd_connection_free(c);
+		*cp = NULL;
+		return 0;
 	}
-	s = mpd_recv_song(c);
-	if (s) {
+	while ((s = mpd_recv_song(c))) {
 		const char *u = mpd_song_get_uri(s);
 
-		if (u)
-			uri = strdup(u);
+		if (u && n < max)
+			uris[n++] = strdup(u);
 		mpd_song_free(s);
 	}
-	while ((s = mpd_recv_song(c)))
-		mpd_song_free(s);
 	mpd_response_finish(c);
 	if (mpd_connection_get_error(c) != MPD_ERROR_SUCCESS && !mpd_connection_clear_error(c)) {
 		mpd_connection_free(c);
 		*cp = NULL;
 	}
-	return uri;
+	return n;
+}
+
+/* Candidate songs whose cover art to try, first with the exact
+   album+artist, then (no artist tag, or mismatch on compilations)
+   with the album alone. */
+static int find_uris(struct mpd_connection **cp, const char *album, const char *artist, char **uris, int max)
+{
+	int n = 0;
+
+	if (artist[0])
+		n = search_collect(cp, album, artist, uris, max);
+	if (!n)
+		n = search_collect(cp, album, NULL, uris, max);
+	return n;
 }
 
 static uint8_t *embedded(struct mpd_connection **cp, const char *uri, size_t *len)
@@ -306,37 +375,54 @@ static void process(struct mpd_connection **cp, const struct job *j)
 		struct stat st;
 
 		if (!stat(path, &st)) {
-			if (st.st_size == (off_t)(THUMB_PX * THUMB_PX * 4))
-				buf = read_raw(path);
-			else if (st.st_size == 0)
+			if (st.st_size > 0) {
+				size_t len = 0;
+				uint8_t *data = read_file(path, &len);
+
+				if (data) {
+					buf = cover_decode_px(data, len, THUMB_PX); /* NULL: stale raw file, re-resolve below */
+					free(data);
+				}
+			} else
 				miss = true;
 		}
 	}
 	if (!buf && !miss) {
-		char *uri = find_uri(cp, j->album, j->artist);
+		char *uris[8];
+		int nuri = find_uris(cp, j->album, j->artist, uris, 8);
 
-		if (uri) {
-			char *dir = mpdc_path_for_uri(uri);
-			char *slash = dir ? strrchr(dir, '/') : NULL;
-			char *img = NULL;
-			uint8_t *data = NULL;
-			size_t len = 0;
+		if (nuri) {
+			/* Folder art of any candidate first (multi-disc sets keep
+			   it in one disc's folder), then embedded art. */
+			for (int i = 0; i < nuri && !buf; i++) {
+				char *dir = mpdc_path_for_uri(uris[i]);
+				char *slash = dir ? strrchr(dir, '/') : NULL;
+				char *img = NULL;
+				uint8_t *data = NULL;
+				size_t len = 0;
 
-			if (slash)
-				*slash = 0;
-			if (dir)
-				img = cover_folder_picture(dir);
-			if (img && (data = read_file(img, &len))) {
-				buf = cover_decode_px(data, len, THUMB_PX);
-				free(data);
+				if (slash)
+					*slash = 0;
+				if (dir)
+					img = cover_folder_picture(dir);
+				if (img && (data = read_file(img, &len))) {
+					buf = cover_decode_px(data, len, THUMB_PX);
+					free(data);
+				}
+				free(img);
+				free(dir);
 			}
-			if (!buf && (data = embedded(cp, uri, &len))) {
-				buf = cover_decode_px(data, len, THUMB_PX);
-				free(data);
+			for (int i = 0; i < nuri && i < 3 && !buf; i++) {
+				uint8_t *data = NULL;
+				size_t len = 0;
+
+				if ((data = embedded(cp, uris[i], &len))) {
+					buf = cover_decode_px(data, len, THUMB_PX);
+					free(data);
+				}
 			}
-			free(img);
-			free(dir);
-			free(uri);
+			for (int i = 0; i < nuri; i++)
+				free(uris[i]);
 			if (buf)
 				write_disk(j->hash, buf, (size_t)THUMB_PX * THUMB_PX * 4);
 			else {
@@ -393,6 +479,8 @@ static struct tentry *find_ram(uint32_t hash, const char *key)
 	return NULL;
 }
 
+static void insert_done(char *key, uint8_t *buf, uint32_t hash, bool miss);
+
 const lv_image_dsc_t *thumb_get(const char *album, const char *artist, bool *miss)
 {
 	char key[512];
@@ -403,8 +491,34 @@ const lv_image_dsc_t *thumb_get(const char *album, const char *artist, bool *mis
 	hash = hash_str(key);
 	e = find_ram(hash, key);
 	if (!e) {
-		*miss = false;
-		return NULL;
+		/* Synchronous disk hit: queueing behind the resolve worker made
+		   cached covers reload on every visit. A ~13 KB JPEG decode is
+		   milliseconds; only true misses pay the worker latency. */
+		char path[512];
+		struct stat st;
+
+		disk_path(hash, path, sizeof(path));
+		if (!stat(path, &st)) {
+			if (st.st_size > 0) {
+				size_t len = 0;
+				uint8_t *data = read_file(path, &len);
+
+				if (data) {
+					uint8_t *img = cover_decode_px(data, len, THUMB_PX);
+
+					free(data);
+					if (img)
+						insert_done(strdup(key), img, hash, false);
+				}
+			} else {
+				insert_done(strdup(key), NULL, hash, true);
+			}
+			e = find_ram(hash, key);
+		}
+		if (!e) {
+			*miss = false;
+			return NULL;
+		}
 	}
 	e->age = ++rage;
 	if (e->miss) {
@@ -467,12 +581,15 @@ static void insert_done(char *key, uint8_t *buf, uint32_t hash, bool miss)
 		return;
 	}
 
-	for (int i = 0; i < RAM_N && !v; i++)
-		if (!ram[i].key)
+	for (int i = 0; i < RAM_N; i++)
+		if (!ram[i].key) {
 			v = &ram[i];
-	for (int i = 0; i < RAM_N && !v; i++)
-		if (ram[i].key && !ram[i].refs && (!v || ram[i].age < v->age))
-			v = &ram[i];
+			break;
+		}
+	if (!v)
+		for (int i = 0; i < RAM_N; i++)
+			if (ram[i].key && !ram[i].refs && (!v || ram[i].age < v->age))
+				v = &ram[i]; /* true LRU: oldest unpinned entry */
 	if (!v) { /* everything pinned: drop it, the disk cache keeps it cheap */
 		free(key);
 		free(buf);

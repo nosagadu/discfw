@@ -208,8 +208,8 @@ static void layout(struct cf *cf, bool force)
 	if (ccell)
 		lv_obj_move_foreground(ccell->obj);
 	/* Caption just under the strip, where the round screen is still wide. */
-	lv_obj_align(cf->caption_t, LV_ALIGN_TOP_MID, 0, cy + CF_IMG + 6);
-	lv_obj_align(cf->caption_s, LV_ALIGN_TOP_MID, 0, cy + CF_IMG + 6 + lv_font_get_line_height(app.font.m) + 2);
+	lv_obj_align(cf->caption_t, LV_ALIGN_TOP_MID, 0, cy + CF_IMG + 14);
+	lv_obj_align(cf->caption_s, LV_ALIGN_TOP_MID, 0, cy + CF_IMG + 14 + lv_font_get_line_height(app.font.m) + 4);
 	if (force || center != cf->last_center) {
 		struct vcell d = { 0 };
 

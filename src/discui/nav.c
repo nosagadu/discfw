@@ -29,6 +29,10 @@ static void remember(void)
 static void show(struct entry *e)
 {
 	lv_screen_load(e->scr);
+	/* Screens may hide the status bar in shown() (Now Playing does);
+	   every navigation restores it unless the device is locked. */
+	if (!app.sys.locked)
+		status_set_visible(true);
 	if (e->ops->shown)
 		e->ops->shown(e->scr);
 	remember();

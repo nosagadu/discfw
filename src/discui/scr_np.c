@@ -10,8 +10,8 @@
 
 #define ARC_R 171
 #define ARC_SEG 64
-#define ARC_A0 180 /* degrees (0 = east, clockwise): west edge, elapsed side */
-#define ARC_A1 0	 /* east edge, total side; sweep passes the bottom */
+#define ARC_A0 125 /* degrees (0 = east, clockwise): between prev and play, elapsed side */
+#define ARC_A1 415 /* 55° + 360: between play and next; sweep passes the top */
 #define COVER 172
 #define VINYL 180
 #define LABEL 86
@@ -21,9 +21,8 @@
 struct np {
 	lv_obj_t *scr, *ring, *prog, *bar, *time, *time_l, *time_r, *fmt, *box, *img, *disc, *title, *artist, *play_lbl, *seek_lbl;
 	lv_obj_t *btn[5];
-	lv_obj_t *arc_t[48], *arc_a[48], *arc_f[48];
-	int arc_tn, arc_an, arc_fn;
-	char fmt_last[128];
+	lv_obj_t *arc_t[48], *arc_a[48];
+	int arc_tn, arc_an;
 	bool arc_mode;
 	lv_point_precise_t track_pts[ARC_SEG + 1], prog_pts[ARC_SEG + 1];
 	lv_timer_t *anim;
@@ -40,8 +39,8 @@ static unsigned total_ms(void)
 	return app.mpd.total_ms ? app.mpd.total_ms : app.mpd.cur.duration_ms;
 }
 
-/* Bottom arc segment from the prev button (ARC_A0) through the bottom
-   of the screen to the next button (ARC_A1). A polyline, not lv_arc:
+/* Top edge arc from the elapsed side (ARC_A0) over the top of the
+   screen to the total side (ARC_A1 + 360). A polyline, not lv_arc:
    lv_arc only sweeps clockwise from its rotation, which would fill
    this segment right-to-left; the line fills left-to-right as asked. */
 static int arc_fill(struct np *n, lv_point_precise_t *pts, float frac)
@@ -103,8 +102,20 @@ static void arc_text_build(lv_obj_t *scr, const lv_font_t *font, lv_color_t colo
 		memcpy(ch, p, len);
 		ch[len] = 0;
 		lv_text_get_size(&csz, ch, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-		ang = start + dir * (adv + (float)csz.x / radius / 2.0f);
-		adv += (float)csz.x / radius;
+		{
+			/* Spaces get a fixed advance: a lone-space label (and its
+			   measured width) collapses to zero, merging words. */
+			float chw = (float)csz.x / radius;
+
+			if (len == 1 && ch[0] == ' ')
+				chw = lv_font_get_line_height(font) * 0.34f / radius;
+			ang = start + dir * (adv + chw / 2.0f);
+			adv += chw;
+		}
+		if (len == 1 && ch[0] == ' ') {
+			p += len;
+			continue;
+		}
 		x = cx + radius * cosf(ang);
 		y = cy + radius * sinf(ang);
 		l = lv_label_create(scr);
@@ -183,16 +194,29 @@ static void update_format(struct np *n)
 	if (dot && strlen(dot) < sizeof(ext))
 		for (int i = 0; dot[i + 1]; i++)
 			ext[i] = (char)(dot[i + 1] >= 'a' && dot[i + 1] <= 'z' ? dot[i + 1] - 32 : dot[i + 1]), ext[i + 1] = 0;
-	if (!app.mpd.rate)
+	if (n->arc_mode) {
+		/* Straight two-liner between prev/next: format, then rate. */
+		if (!app.mpd.rate)
+			snprintf(buf, sizeof(buf), "%s", ext);
+		else if (ext[0]) {
+			const char *r = rate_bits(rb, sizeof(rb));
+			char compact[48];
+			int o = 0;
+
+			for (const char *p = r; *p && o < (int)sizeof(compact) - 1; p++)
+				if (*p != ' ')
+					compact[o++] = *p;
+			compact[o] = 0;
+			snprintf(buf, sizeof(buf), "%s\n%s %s", ext, compact, ui_out_symbol());
+		}
+		else
+			snprintf(buf, sizeof(buf), "%s %s", rate_bits(rb, sizeof(rb)), ui_out_symbol());
+	} else if (!app.mpd.rate) {
 		snprintf(buf, sizeof(buf), "%s", ext);
-	else
+	} else {
 		snprintf(buf, sizeof(buf), "%s  %s  %s", ext, rate_bits(rb, sizeof(rb)), ui_out_symbol());
-	lv_label_set_text(n->fmt, buf);
-	if (n->arc_mode && strcmp(buf, n->fmt_last)) {
-		snprintf(n->fmt_last, sizeof(n->fmt_last), "%s", buf);
-		arc_text_build(n->scr, &lv_font_montserrat_14, lv_color_hex(0x8a8a8a), SCR_R, SCR_R - 30, 128, 90, -1, buf,
-			       n->arc_f, &n->arc_fn, 48);
 	}
+	lv_label_set_text(n->fmt, buf);
 }
 
 static bool animate(struct np *n)
@@ -241,11 +265,24 @@ static void update_cover(struct np *n)
 		lv_obj_set_style_line_color(n->prog, na, 0);
 		lv_obj_set_style_bg_color(n->bar, na, LV_PART_INDICATOR);
 		for (int i = 0; i < 3; i++) {
-			if (!n->btn[i])
+			lv_obj_t *b = n->btn[i];
+
+			if (!b)
 				continue;
-			lv_obj_set_style_bg_color(n->btn[i], cov ? na : lv_color_hex(0x2a2a2a), 0);
-			lv_obj_set_style_bg_color(n->btn[i], cov ? na : app.accent, LV_STATE_PRESSED);
-			lv_obj_set_style_bg_opa(n->btn[i], cov ? LV_OPA_70 : LV_OPA_COVER, LV_STATE_PRESSED);
+			if (i != 1 && n->arc_mode) {
+				/* prev/next in arc mode: transparent resting bg,
+				   icon in the accent, translucent accent flash. */
+				lv_obj_set_style_bg_opa(b, LV_OPA_TRANSP, 0);
+				lv_obj_set_style_bg_color(b, na, LV_STATE_PRESSED);
+				lv_obj_set_style_bg_opa(b, LV_OPA_40, LV_STATE_PRESSED);
+				lv_obj_set_style_text_color(lv_obj_get_child(b, 0), na, 0);
+				continue;
+			}
+			lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+			lv_obj_set_style_text_color(lv_obj_get_child(b, 0), lv_color_white(), 0);
+			lv_obj_set_style_bg_color(b, cov ? na : lv_color_hex(0x2a2a2a), 0);
+			lv_obj_set_style_bg_color(b, cov ? na : app.accent, LV_STATE_PRESSED);
+			lv_obj_set_style_bg_opa(b, cov ? LV_OPA_70 : LV_OPA_COVER, LV_STATE_PRESSED);
 		}
 		for (int i = 3; i < 5; i++)
 			if (n->btn[i])
@@ -277,13 +314,10 @@ static void layout_mode(struct np *n)
 	n->arc_mode = !bar;
 	lv_obj_set_hidden(n->title, !bar);
 	lv_obj_set_hidden(n->artist, !bar);
-	lv_obj_set_hidden(n->fmt, !bar);
 	for (int i = 0; i < n->arc_tn; i++)
 		lv_obj_set_hidden(n->arc_t[i], bar);
 	for (int i = 0; i < n->arc_an; i++)
 		lv_obj_set_hidden(n->arc_a[i], bar);
-	for (int i = 0; i < n->arc_fn; i++)
-		lv_obj_set_hidden(n->arc_f[i], bar);
 	if (n->mode == CM_VINYL) {
 		lv_obj_set_size(n->box, LABEL, LABEL);
 		lv_obj_set_style_radius(n->box, LV_RADIUS_CIRCLE, 0);
@@ -301,29 +335,25 @@ static void layout_mode(struct np *n)
 		lv_obj_align(n->title, LV_ALIGN_CENTER, 0, n->mode == CM_NONE ? -40 : 48);
 		lv_obj_align(n->artist, LV_ALIGN_CENTER, 0, n->mode == CM_NONE ? -8 : 74);
 		lv_obj_align(n->time, LV_ALIGN_TOP_MID, 0, 26);
+		lv_obj_set_width(n->fmt, LV_SIZE_CONTENT);
 		lv_obj_align(n->fmt, LV_ALIGN_TOP_MID, 0, 46);
 		lv_obj_align(n->btn[0], LV_ALIGN_CENTER, -68, 134);
 		lv_obj_align(n->btn[1], LV_ALIGN_CENTER, 0, 134);
 		lv_obj_align(n->btn[2], LV_ALIGN_CENTER, 68, 134);
 	} else {
-		/* Arc layout: curved title/artist/format along the cover
-		   circle, split times at the edge arc's west/east ends,
-		   play lowest, prev/next higher to clear the arc. */
+		/* Arc layout: curved title/artist along the cover circle,
+		   edge-to-edge top arc with split times at its ends,
+		   straight format line between prev/next, play lowest. */
 		lv_obj_align(n->box, LV_ALIGN_CENTER, 0, -30);
 		lv_obj_align(n->disc, LV_ALIGN_CENTER, 0, -30);
-		lv_obj_align(n->time_l, LV_ALIGN_CENTER, -138, 0);
-		lv_obj_align(n->time_r, LV_ALIGN_CENTER, 138, 0);
-		lv_obj_align(n->btn[0], LV_ALIGN_CENTER, -78, 84);
+		lv_obj_set_width(n->fmt, 128);
+		lv_obj_align(n->fmt, LV_ALIGN_CENTER, 0, 100);
+		lv_obj_align(n->time_l, LV_ALIGN_CENTER, -86, 123);
+		lv_obj_align(n->time_r, LV_ALIGN_CENTER, 86, 123);
+		lv_obj_align(n->btn[0], LV_ALIGN_CENTER, -88, 72);
 		lv_obj_align(n->btn[1], LV_ALIGN_CENTER, 0, 148);
-		lv_obj_align(n->btn[2], LV_ALIGN_CENTER, 78, 84);
+		lv_obj_align(n->btn[2], LV_ALIGN_CENTER, 88, 72);
 		arc_update_texts(n, lv_label_get_text(n->title), lv_label_get_text(n->artist));
-		{
-			const char *ft = lv_label_get_text(n->fmt);
-
-			snprintf(n->fmt_last, sizeof(n->fmt_last), "%s", ft);
-			arc_text_build(n->scr, &lv_font_montserrat_14, lv_color_hex(0x8a8a8a), SCR_R, SCR_R - 30, 128, 90, -1, ft,
-				       n->arc_f, &n->arc_fn, 48);
-		}
 	}
 	n->angle = 0;
 	lv_image_set_rotation(n->img, 0);
@@ -362,6 +392,8 @@ static void on_event(uint32_t evs, void *ctx)
 {
 	struct np *n = ctx;
 
+	if ((evs & EV_SYS) && lv_screen_active() == n->scr)
+		status_set_visible(false); /* lock_update re-shows it on unlock */
 	if (evs & EV_SETTINGS)
 		layout_mode(n);
 	if (evs & EV_SONG)
@@ -654,6 +686,7 @@ static lv_obj_t *create(void *arg)
 	n->time = ui_label(n->scr, app.font.s, "");
 	lv_obj_align(n->time, LV_ALIGN_TOP_MID, 0, 26);
 	n->fmt = ui_label(n->scr, &lv_font_montserrat_14, "");
+	lv_obj_set_style_text_align(n->fmt, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_set_style_text_color(n->fmt, lv_color_hex(0x8a8a8a), 0);
 	lv_obj_align(n->fmt, LV_ALIGN_TOP_MID, 0, 46);
 	n->time_l = ui_label(n->scr, app.font.s, "");
@@ -721,6 +754,8 @@ static lv_obj_t *create(void *arg)
 static void shown(lv_obj_t *scr)
 {
 	struct np *n = lv_obj_get_user_data(scr);
+
+	status_set_visible(false); /* no battery/bluetooth bar over the artwork */
 	update_state(n);
 }
 

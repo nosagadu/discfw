@@ -238,8 +238,9 @@ def test_empty_queue_shows_nothing_playing(ui):
     ui.goto("nowplaying")
     st = ui.state()
     assert (st["title"], st["qlen"]) == ("", 0)
-    # Arc mode bends the title letter by letter along the cover circle.
-    assert "Nothing playing" in "".join(ui.texts())
+    # Arc mode bends the title letter by letter (spaces advance only,
+    # so they do not appear as dump text).
+    assert "Nothingplaying" in "".join(ui.texts()).replace(" ", "")
     menu(ui, "Add to playlist…")
     assert ui.wait_toast(st["toastn"])["toast"] == "Song not in library yet"
     assert ui.state()["modal"] == 0

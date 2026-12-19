@@ -161,6 +161,7 @@ int lock_cover_px(int *y);
 void lock_init(void);
 void shade_init(void);
 void status_set_visible(bool on);
+void status_refresh(void);
 
 void state_load(void);
 void state_save(void);

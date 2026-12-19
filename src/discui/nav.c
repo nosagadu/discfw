@@ -29,10 +29,7 @@ static void remember(void)
 static void show(struct entry *e)
 {
 	lv_screen_load(e->scr);
-	/* Screens may hide the status bar in shown() (Now Playing does);
-	   every navigation restores it unless the device is locked. */
-	if (!app.sys.locked)
-		status_set_visible(true);
+	status_refresh();
 	if (e->ops->shown)
 		e->ops->shown(e->scr);
 	remember();
@@ -195,6 +192,17 @@ void status_set_visible(bool on)
 {
 	if (status)
 		lv_obj_set_hidden(status, !on);
+}
+
+/* Single source of truth for the status bar: hidden while locked and
+   while Now Playing is on top. lock_update() runs on every screen
+   state message from discsys, so per-screen hide/show calls get
+   overridden within seconds; recomputing from state cannot drift. */
+void status_refresh(void)
+{
+	bool np = depth && stack[depth - 1].ops == &scr_np;
+
+	status_set_visible(!app.sys.locked && !np);
 }
 
 static const struct screen_ops *by_name(const char *name)

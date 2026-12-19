@@ -142,7 +142,7 @@ void lock_update(void)
 	if (!lock)
 		return;
 	lv_obj_set_hidden(lock, !show);
-	status_set_visible(!show);
+	status_refresh();
 	if (show) {
 		ui_modal_close_all();
 		shade_close();

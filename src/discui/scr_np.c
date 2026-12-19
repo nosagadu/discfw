@@ -392,8 +392,6 @@ static void on_event(uint32_t evs, void *ctx)
 {
 	struct np *n = ctx;
 
-	if ((evs & EV_SYS) && lv_screen_active() == n->scr)
-		status_set_visible(false); /* lock_update re-shows it on unlock */
 	if (evs & EV_SETTINGS)
 		layout_mode(n);
 	if (evs & EV_SONG)
@@ -755,7 +753,6 @@ static void shown(lv_obj_t *scr)
 {
 	struct np *n = lv_obj_get_user_data(scr);
 
-	status_set_visible(false); /* no battery/bluetooth bar over the artwork */
 	update_state(n);
 }
 

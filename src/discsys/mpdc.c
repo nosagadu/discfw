@@ -242,7 +242,7 @@ static gboolean on_idle(gint fd, GIOCondition cond, gpointer data)
 		volume_output_changed();
 		output_update();
 	}
-	if (ev & (MPD_IDLE_PLAYER | MPD_IDLE_MIXER | MPD_IDLE_OPTIONS))
+	if (ev & (MPD_IDLE_PLAYER | MPD_IDLE_MIXER | MPD_IDLE_OPTIONS | MPD_IDLE_QUEUE))
 		mpdc_refresh((ev & MPD_IDLE_PLAYER) != 0);
 	if (!mpd_send_idle_mask(idle, IDLE_MASK))
 		goto lost;

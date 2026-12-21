@@ -206,6 +206,17 @@ static void register_agent(void)
 			       "RequestDefaultAgent");
 }
 
+static void position_add(GVariantBuilder *b)
+{
+	struct mpd_connection *c = mpdc();
+	struct mpd_status *s;
+
+	if (!trk.dur_ms || !c || !(s = mpd_run_status(c)))
+		return;
+	g_variant_builder_add(b, "{sv}", "Position", g_variant_new_int64((gint64)mpd_status_get_elapsed_ms(s) * 1000));
+	mpd_status_free(s);
+}
+
 static void register_player(const char *adapter_path)
 {
 	static const char *const caps[] = { "CanControl", "CanPlay", "CanPause", "CanGoNext", "CanGoPrevious" };
@@ -214,6 +225,7 @@ static void register_player(const char *adapter_path)
 	g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
 	add_status(&b);
 	track_add(&b);
+	position_add(&b);
 	for (size_t i = 0; i < G_N_ELEMENTS(caps); i++)
 		g_variant_builder_add(&b, "{sv}", caps[i], g_variant_new_boolean(TRUE));
 	g_variant_builder_add(&b, "{sv}", "Identity", g_variant_new_string("discfw"));
@@ -256,6 +268,14 @@ void bt_play_state(void)
 				      g_variant_new("(sa{sv}as)", PLAYER_IFACE, &b, NULL), NULL);
 }
 
+static void utf8_trim(char *s)
+{
+	const char *end;
+
+	if (!g_utf8_validate(s, -1, &end))
+		*(char *)end = '\0';
+}
+
 void bt_track(const struct bt_track *t)
 {
 	GVariantBuilder b;
@@ -274,6 +294,9 @@ void bt_track(const struct bt_track *t)
 		snprintf(trk.title, sizeof(trk.title), "%s", t->title);
 		snprintf(trk.artist, sizeof(trk.artist), "%s", t->artist);
 		snprintf(trk.album, sizeof(trk.album), "%s", t->album);
+		utf8_trim(trk.title);
+		utf8_trim(trk.artist);
+		utf8_trim(trk.album);
 		trk.no = t->no;
 		trk.total = t->total;
 		trk.dur_ms = t->dur_ms;
@@ -290,7 +313,7 @@ void bt_position(int ms)
 {
 	GVariantBuilder b;
 
-	if (!bus || !player_adapter[0])
+	if (!bus || !player_adapter[0] || !trk.dur_ms)
 		return;
 	g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
 	g_variant_builder_add(&b, "{sv}", "Position", g_variant_new_int64((gint64)ms * 1000));

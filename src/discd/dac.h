@@ -4,7 +4,6 @@
 struct dac_ops {
 	const char *pcm_proc;
 	int init_filter;
-	int init_dre;
 	int (*open)(void);
 	void (*close)(void);
 	int (*mute)(bool on);

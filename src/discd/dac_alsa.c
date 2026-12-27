@@ -74,7 +74,6 @@ static int alsa_dre(bool on)
 static const struct dac_ops ops = {
 	.pcm_proc = "/proc/asound/card0/pcm0p/sub0/",
 	.init_filter = -1,
-	.init_dre = -1,
 	.volume = alsa_volume,
 	.filter = alsa_filter,
 	.dre = alsa_dre,

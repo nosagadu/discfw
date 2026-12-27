@@ -15,7 +15,6 @@
 #define CS43131A_SET_MODE _IOW('M', 0x38, unsigned char)
 #define CS43131A_SET_FILTER _IOW('M', 0x3e, unsigned char)
 #define CS43131A_SET_VOL_B _IOW('M', 0x42, unsigned char)
-#define CS43131_SET_DRE _IOW('M', 0x46, unsigned char)
 
 #define CS43131C_HEALTH_CHECK _IO('M', 0x2b)
 #define CS43131C_SET_VOL_A _IOW('M', 0x2f, unsigned char)

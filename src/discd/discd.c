@@ -108,6 +108,19 @@ static int pct_to_reg(int pct)
 	return pct <= 0 ? VOL_MUTE : clamp(vol_att_cdb(pct) / 50, 0, VOL_MUTE - 1);
 }
 
+static int dac_dre(int on)
+{
+	bool playing = !muted;
+	int r;
+
+	if (dac_mute(1))
+		return -1;
+	r = dac->dre(on);
+	if (playing)
+		dac_mute(0);
+	return r;
+}
+
 static void dac_filter_dre(void)
 {
 	int filter = set_get_enum("audio.filter"), dre = set_get_bool("audio.dre");
@@ -116,7 +129,7 @@ static void dac_filter_dre(void)
 		return;
 	if (dac->filter && filter >= 0 && filter != filter_applied && !dac->filter(filter))
 		filter_applied = filter;
-	if (dac->dre && dre != dre_applied && !dac->dre(dre))
+	if (dac->dre && dre != dre_applied && !dac_dre(dre))
 		dre_applied = dre;
 }
 
@@ -127,7 +140,7 @@ static int dac_open(void)
 	muted = -1;
 	rate_code = -1;
 	filter_applied = dac->init_filter;
-	dre_applied = dac->init_dre;
+	dre_applied = -1;
 	return dac_mute(1);
 }
 

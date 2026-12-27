@@ -4,13 +4,15 @@ Date: Thu, 24 Dec 2026 08:30:00 +0100
 Subject: [PATCH] ASoC: cs43130: dynamic range enhancement of the CS43131
 
 A control for the DRE of the CS43131. The registers are not in the datasheet:
-the sequences are those of the vendor driver of the FiiO Snowsky Disc. They
-need the DXD1 unlock, so they bypass the cache, and a runtime resume (the chip
-was in reset) writes them again.
+the sequences are those of FiiO's Echo Mini firmware V2.4.0. The vendor driver
+of the FiiO Snowsky Disc writes 0x0C0010 in place of 0x0C0001, which leaves DRE
+on. The registers need the DXD1 unlock, so the writes bypass the cache. DRE is
+on after a reset, so each runtime resume (the chip was in reset) writes the
+state again.
 ---
 --- a/sound/soc/codecs/cs43130.c
 +++ b/sound/soc/codecs/cs43130.c
-@@ -972,6 +972,60 @@
+@@ -972,6 +972,65 @@ static int cs43130_wbf_put(struct snd_kc
  static const struct snd_kcontrol_new cs43131_wbf_control =
  	SOC_SINGLE_BOOL_EXT("PCM Wideband Flatness", 0, cs43130_wbf_get, cs43130_wbf_put);
  
@@ -26,6 +28,16 @@ was in reset) writes them again.
 +	{CS43131_DRE_EN, 0},
 +	{CS43130_DXD1, 0},
 +};
++
++static int cs43131_dre_write(struct cs43130_private *cs43130)
++{
++	if (cs43130->dre)
++		return regmap_multi_reg_write_bypassed(cs43130->regmap, cs43131_dre_on_seq,
++						       ARRAY_SIZE(cs43131_dre_on_seq));
++
++	return regmap_multi_reg_write_bypassed(cs43130->regmap, cs43131_dre_off_seq,
++					       ARRAY_SIZE(cs43131_dre_off_seq));
++}
 +
 +static int cs43131_dre_get(struct snd_kcontrol *kcontrol,
 +			   struct snd_ctl_elem_value *ucontrol)
@@ -43,7 +55,7 @@ was in reset) writes them again.
 +	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
 +	struct cs43130_private *cs43130 = snd_soc_component_get_drvdata(component);
 +	bool dre = ucontrol->value.integer.value[0];
-+	int ret = 0;
++	int ret;
 +
 +	if (dre == cs43130->dre)
 +		return 0;
@@ -54,12 +66,7 @@ was in reset) writes them again.
 +	if (pm_runtime_get_if_active(cs43130->dev) <= 0)
 +		return 1;
 +
-+	if (dre)
-+		ret = regmap_multi_reg_write_bypassed(cs43130->regmap, cs43131_dre_on_seq,
-+						      ARRAY_SIZE(cs43131_dre_on_seq));
-+	else
-+		ret = regmap_multi_reg_write_bypassed(cs43130->regmap, cs43131_dre_off_seq,
-+						      ARRAY_SIZE(cs43131_dre_off_seq));
++	ret = cs43131_dre_write(cs43130);
 +	pm_runtime_put_autosuspend(cs43130->dev);
 +
 +	return ret < 0 ? ret : 1;
@@ -71,7 +78,7 @@ was in reset) writes them again.
  static int cs43130_hw_params(struct snd_pcm_substream *substream,
  				 struct snd_pcm_hw_params *params,
  				 struct snd_soc_dai *dai)
-@@ -2481,6 +2535,12 @@
+@@ -2481,6 +2540,12 @@ static int cs43130_probe(struct snd_soc_
  			return ret;
  	}
  
@@ -84,15 +91,23 @@ was in reset) writes them again.
  	if (cs43130->xtal_ibias != CS43130_XTAL_UNUSED) {
  		regmap_update_bits(cs43130->regmap, CS43130_CRYSTAL_SET,
  				   CS43130_XTAL_IBIAS_MASK,
-@@ -2865,6 +2925,15 @@
+@@ -2713,6 +2778,8 @@ static int cs43130_i2c_probe(struct i2c_
+ 	}
+ 
+ 	cs43130->dev_id = devid;
++	/* on after a reset */
++	cs43130->dre = devid == CS43131_CHIP_ID;
+ 	ret = regmap_read(cs43130->regmap, CS43130_REV_ID, &reg);
+ 	if (ret < 0) {
+ 		dev_err(cs43130->dev, "Get Revision ID failed\n");
+@@ -2865,6 +2932,14 @@ static int cs43130_runtime_resume(struct
  		goto err;
  	}
  
-+	if (cs43130->dre) {
-+		ret = regmap_multi_reg_write_bypassed(cs43130->regmap, cs43131_dre_on_seq,
-+						      ARRAY_SIZE(cs43131_dre_on_seq));
++	if (cs43130->dev_id == CS43131_CHIP_ID) {
++		ret = cs43131_dre_write(cs43130);
 +		if (ret != 0) {
-+			dev_err(dev, "Failed to turn DRE on\n");
++			dev_err(dev, "Failed to set DRE\n");
 +			goto err;
 +		}
 +	}
@@ -102,16 +117,22 @@ was in reset) writes them again.
  				   CS43130_XTAL_ERR_INT, 0);
 --- a/sound/soc/codecs/cs43130.h
 +++ b/sound/soc/codecs/cs43130.h
-@@ -104,6 +104,8 @@
+@@ -98,12 +98,14 @@
+ #define CS43130_CLASS_H_CTL	0x0B0000	/* Class H Ctl */
+ #define CS43130_DXD15		0x0B0005	/* DXD15 */
+ #define CS43130_DXD14		0x0B0006	/* DXD14 */
++#define CS43131_DRE_EN		0x0C0001	/* undocumented */
+ #define CS43130_DXD3		0x0C0002	/* DXD3 */
+ #define CS43130_DXD10		0x0C0003	/* DXD10 */
+ #define CS43130_DXD11		0x0C0005	/* DXD11 */
  #define CS43130_DXD9		0x0C0006	/* DXD9 */
  #define CS43130_DXD4		0x0C0009	/* DXD4 */
  #define CS43130_DXD5		0x0C000E	/* DXD5 */
-+#define CS43131_DRE_EN		0x0C0010	/* undocumented */
 +#define CS43131_DRE_CFG		0x0C0056	/* undocumented */
  #define CS43130_HP_DETECT	0x0D0000        /* HP Detect */
  #define CS43130_HP_STATUS	0x0D0001        /* HP Status [RO] */
  #define CS43130_HP_LOAD_1	0x0E0000        /* HP Load 1 */
-@@ -516,6 +518,7 @@
+@@ -516,6 +518,7 @@ struct	cs43130_private {
  	int				mono_ch;
  	bool				has_irq_line;
  	bool				wbf;

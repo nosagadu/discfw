@@ -251,7 +251,8 @@ Reason: each ALSA client gets the correct DAC state. When a client opens the PCM
 
 - `discd` opens `/dev/cs43131` and `/dev/cs43131c` one time and keeps them open.
 - A rate change sets the rate on chip A, then on chip C.
-- `audio.balance`, `audio.filter` and `audio.dre` use the ioctls of the stock driver. discd sends these ioctls only when the values are different from the default. On Linux 7.4, discd sets the ALSA controls of the 2 chips.
+- `audio.balance` and `audio.filter` use the ioctls of the stock driver. discd sends the filter ioctls only when the value is different from the default. On Linux 7.4, discd sets the ALSA controls of the 2 chips.
+- `audio.dre`: the DRE ioctl of the stock driver writes to an incorrect register. Thus discd writes the DRE registers through `/dev/i2c-3`, each time it opens the DAC and when the setting changes. It mutes the DAC during the change. On Linux 7.4, discd sets an ALSA control.
 
 Reason: when discd opens the nodes, the driver runs the full init.
 

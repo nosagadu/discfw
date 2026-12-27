@@ -2,10 +2,19 @@
 #include "dac.h"
 
 #include <fcntl.h>
+#include <linux/i2c-dev.h>
+#include <linux/i2c.h>
 #include <stdint.h>
 #include <sys/ioctl.h>
 #include <syslog.h>
 #include <unistd.h>
+
+#define DAC_BUS "/dev/i2c-3"
+#define ADDR_A 0x30
+#define ADDR_C 0x32
+#define REG_LOCK 0x010010
+#define REG_DRE_EN 0x0c0001
+#define REG_DRE_CFG 0x0c0056
 
 static int fda = -1, fdc = -1;
 
@@ -72,9 +81,35 @@ static int ioctl_filter(int filter)
 	return set_u8(fda, CS43131A_SET_FILTER, v, "A filter") || set_u8(fdc, CS43131C_SET_FILTER, v, "C filter") ? -1 : 0;
 }
 
-static int ioctl_dre(bool on)
+static int reg_write(int bus, int chip, int reg, int v)
 {
-	return set_u8(fda, CS43131_SET_DRE, on, "dre");
+	uint8_t buf[] = { reg >> 16, reg >> 8, reg, 0, v };
+	struct i2c_msg m = { .addr = chip, .len = sizeof(buf), .buf = buf };
+	struct i2c_rdwr_ioctl_data d = { .msgs = &m, .nmsgs = 1 };
+
+	return xioctl(bus, I2C_RDWR, &d, "DAC register");
+}
+
+static int chip_dre(int bus, int chip, bool on)
+{
+	int r = reg_write(bus, chip, REG_LOCK, 0x99) || reg_write(bus, chip, REG_DRE_EN, on) ||
+		(on && reg_write(bus, chip, REG_DRE_CFG, 0x2f));
+
+	return reg_write(bus, chip, REG_LOCK, 0) || r ? -1 : 0;
+}
+
+/* not the driver's DRE ioctl: it writes 0x0c0010 instead of 0x0c0001 */
+static int i2c_dre(bool on)
+{
+	int bus = open(DAC_BUS, O_RDWR | O_CLOEXEC), r;
+
+	if (bus < 0) {
+		syslog(LOG_ERR, "%s: %m", DAC_BUS);
+		return -1;
+	}
+	r = chip_dre(bus, ADDR_A, on) || chip_dre(bus, ADDR_C, on) ? -1 : 0;
+	close(bus);
+	return r;
 }
 
 static const struct dac_ops ops = {
@@ -86,7 +121,7 @@ static const struct dac_ops ops = {
 	.volume = ioctl_volume,
 	.rate = ioctl_rate,
 	.filter = ioctl_filter,
-	.dre = ioctl_dre,
+	.dre = i2c_dre,
 };
 
 const struct dac_ops *dac_ioctl_probe(void)

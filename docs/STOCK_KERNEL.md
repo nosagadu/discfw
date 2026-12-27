@@ -65,7 +65,7 @@ The ioctl type is `'M'`, with a 1-byte payload. Header: [`src/discd/cs43131_ioct
 | `_IO(0x2f)` | A | low power: mute, power down, amplifiers off |
 | `_IO(0x30)` | A | power down |
 | `_IOW(0x3e)`, `_IOW(0x40)` | A, C | digital filter. The byte goes directly to `PCM_FILT_OPT` (0x090000): 0x00 fast low-latency, 0x80 slow low-latency, 0xC0 slow phase-compensated, 0x40 fast phase-compensated, 0x20 NOS, 0x02 wideband. FiiO's wideband is the fast low-latency filter with the high-pass filter. It does not set the wideband bit of the chip (0x04). |
-| `_IOW(0x46)` | A | DRE on or off |
+| `_IOW(0x46)` | A | DRE on or off, but it has no effect on DRE: it writes `0x0C0010` instead of `0x0C0001`. DRE is on after a chip reset. discd does not use this ioctl. It writes `0x0C0001` to the 2 chips through `/dev/i2c-3` after each open. |
 | `_IO(0x28)`, `_IO(0x2b)` | A, C | Health check. If the chip is not healthy, it resets the chip. On A, it sleeps 500 ms. |
 | `_IOW(0x38)`, `_IOW(0x3c)` | A, C | mode: 0 PCM, 1 DoP, 3 force a full re-init |
 

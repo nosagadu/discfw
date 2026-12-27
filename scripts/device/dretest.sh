@@ -13,10 +13,10 @@ off() {
 	[ "$KERNEL" = mainline ] && { sleep 7; echo "idle: $(cat /sys/bus/i2c/drivers/cs43130/*-00*/power/runtime_status | tr '\n' ' ')"; }
 }
 dre() { discfw set audio.dre "$1" > /dev/null; sleep 1; }
-# 0x0c0056 keeps 0x2f after DRE goes off, as in FiiO's driver, until the chip is reset
+# 0x0c0056 keeps 0x2f after DRE goes off, until the chip is reset
 check() {
 	a=$(ptr); sleep 0.3; b=$(ptr)
-	en=$(reg 0x0c 0 0x10) cfg=$(reg 0x0c 0 0x56) lock=$(reg 1 0 0x10) path=$(reg 9 0 3) res=PASS
+	en=$(reg 0x0c 0 1) cfg=$(reg 0x0c 0 0x56) lock=$(reg 1 0 0x10) path=$(reg 9 0 3) res=PASS
 	[ "$en" = "$2 $2 " ] && [ "$cfg" = "$3 $3 " ] && [ "$lock" = "0x00 0x00 " ] && [ "${b:-0}" -gt "${a:-0}" ] && [ ! -s /tmp/dre.err ] || res=FAIL
 	for v in $path; do [ $((v & 3)) = 0 ] || res=FAIL; done
 	[ $res = PASS ] && pass=$((pass + 1)) || fail=$((fail + 1))

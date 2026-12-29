@@ -13,6 +13,7 @@
 - DAC filter: the player set an incorrect filter for each option except the default (Fast, low latency). Three of the options also cut the treble of 44.1 kHz music. Each option now sets the correct filter.
 - DRE: the setting had no effect, and DRE was always on. The setting now operates correctly. The default is off. (@invis-z)
 - Korean text: the player showed boxes in place of almost all Korean characters. (@jeonsi)
+- Bluetooth headphones that connect to the player by themselves: with some of them (Sennheiser MOMENTUM True Wireless 4) there was no audio until you connected them again from the player. (@zmd22)
 
 ### Misc
 
